@@ -117,6 +117,7 @@ The worker optionally reads settings from a YAML config file. Defaults:
 | `SERVER_URL` | — | broker WebSocket URL | `ws://localhost:8080/api/mcp/connect` | — |
 | `CLIENT_ID` | — | client identifier (assigned when empty) | unset | `--client-id` |
 | `CLIENT_NAME` | — | client display name | hostname (or random) | `--client-name` |
+| `MCP_STDIO_COMMAND` | — | Absolute MCP subprocess command. When set, the relay uses stdio. | — | — |
 | `PROVIDER_URL` | — | MCP provider URL | `http://127.0.0.1:7777/` | — |
 | `AUTH_TOKEN` | — | authorization token for broker requests | unset | — |
 | `MCP_HTTP_ALLOW_STREAMING` | — | include `text/event-stream` in `Accept` header when calling providers (auto-fallback to JSON on 406) | `true` | `--mcp-http-allow-streaming` |
@@ -148,3 +149,9 @@ The worker optionally reads settings from a YAML config file. Defaults:
 ### Consistency notes
 
 `SERVER_URL`, `CLIENT_KEY`, and `RECONNECT` remain shared between tools, providing predictable behavior.
+
+### MCP stdio upstream
+
+Set `--mcp-stdio-command /absolute/path/to/launcher` or `MCP_STDIO_COMMAND` to select a local MCP subprocess. The command is configured by the relay operator. With a YAML config, use `stdio.command` and optionally `stdio.args`, `stdio.workDir`, or `stdio.env`. The latter accepts environment names to copy or explicit `NAME=value` entries. The child gets a small baseline environment plus the configured entries.
+
+The relay initializes the child once and reuses it for successive RPCs. If the child fails during a request, the relay returns a provider error and starts a fresh child on a later request. HTTP remains the default. Set a relay auth token when exposing the MCP endpoint to callers who must authenticate.
