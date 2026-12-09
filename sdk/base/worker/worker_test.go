@@ -152,8 +152,10 @@ func TestWSRegisterAndHeartbeatStoreHostTelemetry(t *testing.T) {
 	if err := c.Write(ctx, websocket.MessageText, b); err != nil {
 		t.Fatalf("write: %v", err)
 	}
+	idleGPU := 0.0
 	hb, _ := json.Marshal(ctrl.HeartbeatMessage{
 		Type:               "heartbeat",
+		HostGPUPercent:     &idleGPU,
 		TS:                 time.Now().Unix(),
 		HostCPUPercent:     22.5,
 		HostRAMUsedPercent: 67.25,
@@ -165,7 +167,7 @@ func TestWSRegisterAndHeartbeatStoreHostTelemetry(t *testing.T) {
 		snap := mx.Snapshot()
 		if len(snap.Workers) == 1 {
 			w := snap.Workers[0]
-			if w.Version == "v1.2.3" && w.HostInfo.Hostname == "box1" && w.HostInfo.BackendFamily == "llama.cpp" && w.HostInfo.BackendVersion == "b4514" && w.HostCPUPercent == 22.5 && w.HostRAMUsedPercent == 67.25 {
+			if w.Version == "v1.2.3" && w.HostInfo.Hostname == "box1" && w.HostInfo.BackendFamily == "llama.cpp" && w.HostInfo.BackendVersion == "b4514" && w.HostCPUPercent == 22.5 && w.HostRAMUsedPercent == 67.25 && w.HostGPUPercent != nil && *w.HostGPUPercent == 0 {
 				return
 			}
 		}

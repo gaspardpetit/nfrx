@@ -37,6 +37,7 @@ JSON envelope shape:
 
 Notes:
 - The jobs state includes current queue/running/transfer counts, recent worker claim activity, oldest queued/inflight job age, and since-boot aggregates such as completed/failed/canceled counts and average queue/service/end-to-end timing. Queue-wait averages include jobs that were canceled before claim so queued backlog is not underreported.
+- Worker state can include `host_gpu_percent` (0–100). On macOS, the worker proxy reports the highest device utilization across detected GPUs. An idle GPU reports zero. Unsupported hosts, older agents, and unavailable readings omit the field. This metric is for reporting.
 - The LLM plugin’s state includes server status (`ready`, `not_ready`, `draining`), workers, models, and aggregates. Other plugins (e.g., MCP) expose their own structures.
 
 ## Inference API

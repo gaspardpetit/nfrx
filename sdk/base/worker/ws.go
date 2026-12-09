@@ -170,7 +170,7 @@ func WSHandler(reg *Registry, metrics *MetricsRegistry, clientKey string, state 
 				var m ctrl.HeartbeatMessage
 				if err := json.Unmarshal(msg, &m); err == nil {
 					reg.UpdateHeartbeat(wk.ID)
-					metrics.RecordHeartbeat(wk.ID, m.HostCPUPercent, m.HostRAMUsedPercent)
+					metrics.RecordHeartbeatWithGPU(wk.ID, m.HostCPUPercent, m.HostRAMUsedPercent, m.HostGPUPercent)
 				} else {
 					logx.Log.Warn().Err(err).Str("worker_id", wk.ID).Str("worker_name", wk.Name).Str("type", env.Type).Int("body_bytes", len(msg)).Msg("ws decode message")
 					if evt := logx.Log.Debug(); evt.Enabled() {
