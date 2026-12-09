@@ -201,7 +201,7 @@ func NewRegistry(tr *transfer.Registry, sseCloseDelay time.Duration, clientTTL t
 	return &Registry{
 		jobs:          make(map[string]*Job),
 		queue:         []string{},
-		notify:        make(chan struct{}, 1),
+		notify:        make(chan struct{}),
 		subs:          make(map[string]map[chan Event]struct{}),
 		transfer:      tr,
 		sseCloseDelay: sseCloseDelay,
@@ -254,12 +254,12 @@ func (r *Registry) HandleCreateJob(w http.ResponseWriter, req *http.Request) {
 	r.mu.Lock()
 	r.jobs[job.ID] = job
 	r.queue = append(r.queue, job.ID)
+	r.signalLocked()
 	view := r.viewLocked(job)
 	r.mu.Unlock()
 	r.publish(job.ID, Event{Type: "status", Data: view})
 	r.startClientTimerIfIdle(job.ID)
-	r.signal()
-	writeJSON(w, http.StatusOK, map[string]any{"job_id": job.ID, "status": job.Status})
+	writeJSON(w, http.StatusOK, map[string]any{"job_id": view.ID, "status": view.Status})
 }
 
 func (r *Registry) HandleGetJob(w http.ResponseWriter, req *http.Request) {
@@ -390,7 +390,8 @@ func (r *Registry) HandleClaimJob(w http.ResponseWriter, req *http.Request) {
 	workerGroup := strings.TrimSpace(body.WorkerGroup)
 	r.recordWorkerSeen(workerID, workerGroup, "poll", body.Types, "")
 	for {
-		if job := r.claimNext(body.Types, workerID, workerGroup); job != nil {
+		job, wake := r.claimNext(body.Types, workerID, workerGroup)
+		if job != nil {
 			r.recordWorkerSeen(workerID, workerGroup, "poll", body.Types, job.ID)
 			writeJSON(w, http.StatusOK, r.claimResponse(job))
 			return
@@ -405,7 +406,7 @@ func (r *Registry) HandleClaimJob(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		select {
-		case <-r.notify:
+		case <-wake:
 		case <-time.After(remaining):
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -440,7 +441,8 @@ func (r *Registry) HandleClaimStream(w http.ResponseWriter, req *http.Request) {
 			return
 		default:
 		}
-		if job := r.claimNext(types, workerID, workerGroup); job != nil {
+		job, wake := r.claimNext(types, workerID, workerGroup)
+		if job != nil {
 			r.recordWorkerSeen(workerID, workerGroup, "stream", types, job.ID)
 			r.writeEvent(w, Event{Type: "job", Data: r.claimResponse(job)})
 			flusher.Flush()
@@ -449,7 +451,7 @@ func (r *Registry) HandleClaimStream(w http.ResponseWriter, req *http.Request) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-r.notify:
+		case <-wake:
 			r.recordWorkerSeen(workerID, workerGroup, "stream", types, "")
 		case <-keepAlive.C:
 			r.recordWorkerSeen(workerID, workerGroup, "stream", types, "")
@@ -628,7 +630,10 @@ func (r *Registry) HandleStatusUpdate(w http.ResponseWriter, req *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"status": job.Status})
 }
 
-func (r *Registry) claimNext(types []string, workerID, workerGroup string) *Job {
+// claimNext returns a queue-change notification when no compatible job is
+// available. Capture it under the same lock as the queue scan so an enqueue
+// between the scan and the caller's wait cannot be missed.
+func (r *Registry) claimNext(types []string, workerID, workerGroup string) (*Job, <-chan struct{}) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i, id := range r.queue {
@@ -647,9 +652,10 @@ func (r *Registry) claimNext(types []string, workerID, workerGroup string) *Job 
 		job.ClaimedWorkerID = workerID
 		job.ClaimedWorkerGroup = workerGroup
 		r.publishLocked(job.ID, Event{Type: "status", Data: r.viewLocked(job)})
-		return job
+		claimed := *job
+		return &claimed, nil
 	}
-	return nil
+	return nil, r.notify
 }
 
 func (r *Registry) removeFromQueue(jobID string) {
@@ -661,11 +667,11 @@ func (r *Registry) removeFromQueue(jobID string) {
 	}
 }
 
-func (r *Registry) signal() {
-	select {
-	case r.notify <- struct{}{}:
-	default:
-	}
+// signalLocked wakes every current waiter, including those whose job types
+// or affinity differ from the first waiter to resume.
+func (r *Registry) signalLocked() {
+	close(r.notify)
+	r.notify = make(chan struct{})
 }
 
 func (r *Registry) subscribe(jobID string) chan Event {
