@@ -142,6 +142,7 @@ func (p *Plugin) RegisterState(reg spi.StateRegistry) {
         var processed=(w.processed_total||0);
         var hostInfo=(w.host_info || {});
         var cpu=(typeof w.host_cpu_percent === 'number') ? w.host_cpu_percent.toFixed(1) : '';
+        var gpu=(typeof w.host_gpu_percent === 'number') ? w.host_gpu_percent.toFixed(1)+'%' : '—';
         var ram=(typeof w.host_ram_used_percent === 'number') ? w.host_ram_used_percent.toFixed(1) : '';
         var inputTokens=(w.input_tokens_total||0);
         var outputTokens=(w.output_tokens_total||0);
@@ -184,6 +185,7 @@ func (p *Plugin) RegisterState(reg spi.StateRegistry) {
           '</div>'+
           '<div class="worker-metrics">'+
             '<div class="metric"><div class="metric-label">Host CPU</div><div class="metric-value">'+(cpu || '0.0')+'%</div></div>'+
+            '<div class="metric"><div class="metric-label">Host GPU</div><div class="metric-value">'+gpu+'</div></div>'+
             '<div class="metric"><div class="metric-label">Host RAM</div><div class="metric-value">'+(ram || '0.0')+'%</div></div>'+
             '<div class="metric"><div class="metric-label">Tokens In</div><div class="metric-value">'+inputTokens+'</div></div>'+
             '<div class="metric"><div class="metric-label">Tokens Out</div><div class="metric-value">'+outputTokens+'</div></div>'+

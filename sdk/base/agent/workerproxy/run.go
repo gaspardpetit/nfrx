@@ -370,11 +370,15 @@ func connectAndServe(ctx context.Context, cancelAll context.CancelFunc, cfg Conf
 				hb := ctrl.HeartbeatMessage{Type: "heartbeat", TS: t.Unix()}
 				if cfg.HeartbeatSampleFunc != nil {
 					sample, err := cfg.HeartbeatSampleFunc()
+					hb.HostGPUPercent = sample.HostGPUPercent
 					hb.HostCPUPercent = sample.HostCPUPercent
 					hb.HostRAMUsedPercent = sample.HostRAMUsedPercent
 					if err != nil {
 						logx.Log.Warn().Err(err).Msg("heartbeat telemetry sample failed")
 					}
+				}
+				if hb.HostGPUPercent == nil {
+					hb.HostGPUPercent = sampleHostGPUPercent()
 				}
 				bb, _ := json.Marshal(hb)
 				sendMsg(connCtx, sendCh, bb)

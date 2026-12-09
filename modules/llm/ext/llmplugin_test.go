@@ -32,7 +32,7 @@ func TestRegisterStateHTMLIncludesHostTelemetryFields(t *testing.T) {
 		t.Fatalf("missing llm state html")
 	}
 	html := elem.HTML()
-	for _, want := range []string{"host_cpu_percent", "host_ram_used_percent", "host_info", "backend_family", "backend_version", "input_tokens_total", "output_tokens_total", "Tokens In", "Tokens Out", "worker-hostline", "worker-version", "client: "} {
+	for _, want := range []string{"host_cpu_percent", "host_gpu_percent", "host_ram_used_percent", "host_info", "backend_family", "backend_version", "input_tokens_total", "output_tokens_total", "Tokens In", "Tokens Out", "worker-hostline", "worker-version", "client: "} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("missing %q in html", want)
 		}

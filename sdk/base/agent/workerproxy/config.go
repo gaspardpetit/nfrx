@@ -6,6 +6,7 @@ import (
 )
 
 type HeartbeatSample struct {
+	HostGPUPercent     *float64
 	HostCPUPercent     float64
 	HostRAMUsedPercent float64
 }

@@ -24,6 +24,7 @@ type WorkerSnapshot struct {
 	BuildSHA           string       `json:"build_sha,omitempty"`
 	BuildDate          string       `json:"build_date,omitempty"`
 	HostInfo           HostInfo     `json:"host_info,omitempty"`
+	HostGPUPercent     *float64     `json:"host_gpu_percent,omitempty"`
 	HostCPUPercent     float64      `json:"host_cpu_percent,omitempty"`
 	HostRAMUsedPercent float64      `json:"host_ram_used_percent,omitempty"`
 	InputTokensTotal   uint64       `json:"input_tokens_total"`
@@ -105,6 +106,7 @@ type workerMetrics struct {
 	version, buildSHA, buildDate        string
 	hostInfo                            HostInfo
 	hostCPUPercent, hostRAMUsedPercent  float64
+	hostGPUPercent                      *float64
 	inputTokensTotal, outputTokensTotal uint64
 	maxConcurrency, preferredBatchSize  int
 	processedTotal, processingMsTotal   uint64
@@ -162,9 +164,19 @@ func (m *MetricsRegistry) UpdateWorker(id string, maxConcurrency, embeddingBatch
 	m.mu.Unlock()
 }
 func (m *MetricsRegistry) RecordHeartbeat(id string, hostCPUPercent, hostRAMUsedPercent float64) {
+	m.RecordHeartbeatWithGPU(id, hostCPUPercent, hostRAMUsedPercent, nil)
+}
+
+// RecordHeartbeatWithGPU stores the latest host metrics. A nil GPU sample means unavailable.
+func (m *MetricsRegistry) RecordHeartbeatWithGPU(id string, hostCPUPercent, hostRAMUsedPercent float64, gpu *float64) {
 	m.mu.Lock()
 	if w, ok := m.workers[id]; ok {
 		w.lastHeartbeat = time.Now()
+		w.hostGPUPercent = nil
+		if gpu != nil && *gpu >= 0 && *gpu <= 100 {
+			value := *gpu
+			w.hostGPUPercent = &value
+		}
 		w.hostCPUPercent = hostCPUPercent
 		w.hostRAMUsedPercent = hostRAMUsedPercent
 	}
@@ -291,6 +303,10 @@ func (m *MetricsRegistry) Snapshot() StateResponse {
 			FailuresTotal:      w.failuresTotal,
 			QueueLen:           w.queueLen,
 			LastError:          w.lastError,
+		}
+		if w.hostGPUPercent != nil {
+			value := *w.hostGPUPercent
+			snapshot.HostGPUPercent = &value
 		}
 		resp.Workers = append(resp.Workers, snapshot)
 	}
