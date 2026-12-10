@@ -1,0 +1,39 @@
+# .NET Jobs and Transfer samples
+
+Build the samples and shared client SDK with the .NET 10 SDK.
+
+```sh
+dotnet build examples/dotnet/NfrxExamples.sln
+```
+
+For the privacy and OCR samples, use a broker with workers advertising
+`private.filter` and `ocr.extract`, respectively. Set `NFRX_BASE_URL` to the broker
+URL (defaults to `http://localhost:8080`) and supply the client API credential
+through `NFRX_API_KEY` if required.
+
+## Privacy filtering
+
+```sh
+dotnet run --project examples/dotnet/example-nfrx-privacy-filter -- sample.txt
+dotnet run --project examples/dotnet/example-nfrx-privacy-filter -- sample.txt mask en
+```
+
+The sample uploads UTF-8 text, limited to 1 MiB. The default method is `detect`.
+The result contains labels and half-open UTF-16 ranges. Methods such as `mask`
+also return `output_text`.
+
+## OCR extraction
+
+```sh
+dotnet run --project examples/dotnet/example-nfrx-ocr -- document.pdf
+dotnet run --project examples/dotnet/example-nfrx-ocr -- --pages 0,2 document.pdf
+dotnet run --project examples/dotnet/example-nfrx-ocr -- page-1.png page-2.jpg
+```
+
+Page indices start at zero. The sample also accepts PNG, JPEG, and WebP files.
+Several images are submitted as ordered parts of one job. The worker accepts
+up to 100 images and a 23 MiB payload, including multipart delimiters and headers.
+
+Both samples write JSON to standard output and job diagnostics to standard error.
+These two samples use standard Jobs transfers. The secure Jobs samples in the
+same solution demonstrate CMS encryption with a worker that supports that scheme.

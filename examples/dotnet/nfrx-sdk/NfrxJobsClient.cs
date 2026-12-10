@@ -90,7 +90,7 @@ public sealed class NfrxJobsClient
 
         while (!cancellationToken.IsCancellationRequested)
         {
-            var line = await reader.ReadLineAsync().ConfigureAwait(false);
+            var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
             if (line == null)
             {
                 break;
@@ -182,23 +182,65 @@ public sealed class NfrxJobsRunner : IDisposable
     {
         var timeout = timeoutSeconds ?? TimeoutSeconds;
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeout));
+        var transferred = new HashSet<string>(StringComparer.Ordinal);
+        var initial = true;
         await foreach (var (type, data) in _jobs.StreamEventsAsync(session.JobId, cts.Token))
         {
-            if (type == "status" && onStatus != null)
+            if (type == "status")
             {
-                await onStatus(data);
+                if (onStatus != null)
+                {
+                    await onStatus(data);
+                }
+                if (IsTerminal(data))
+                {
+                    return;
+                }
+                if (initial)
+                {
+                    initial = false;
+                    // Fetch after subscribing, so channels opened during subscription are visible.
+                    var current = await _jobs.GetJobAsync(session.JobId);
+                    if (!IsTerminal(current))
+                    {
+                        await TransferExistingAsync("payload", "payloads");
+                        await TransferExistingAsync("result", "results");
+                    }
+
+                    async Task TransferExistingAsync(string kind, string field)
+                    {
+                        if (!current.TryGetValue(field, out var channels) || channels.ValueKind != JsonValueKind.Object)
+                        {
+                            return;
+                        }
+                        foreach (var entry in channels.EnumerateObject())
+                        {
+                            var channel = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(entry.Value)!;
+                            channel["key"] = JsonSerializer.SerializeToElement(entry.Name);
+                            await TransferAsync(kind, channel);
+                        }
+                    }
+                }
             }
-            if (type == "payload")
+            else if (type is "payload" or "result")
+            {
+                await TransferAsync(type, data);
+            }
+        }
+
+        async Task TransferAsync(string kind, Dictionary<string, JsonElement> data)
+        {
+            if (!transferred.Add(GetChannel(data)))
+            {
+                return;
+            }
+            if (kind == "payload")
             {
                 await HandlePayload(session, data);
             }
-            if (type == "result")
+            else
             {
                 await HandleResult(session, data);
-            }
-            if (type == "status" && IsTerminal(data))
-            {
-                return;
             }
         }
     }

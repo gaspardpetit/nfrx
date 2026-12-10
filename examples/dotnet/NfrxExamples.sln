@@ -17,6 +17,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "example-nfrx-jobs-client-se
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "example-nfrx-jobs-worker-secure", "example-nfrx-jobs-worker-secure\example-nfrx-jobs-worker-secure.csproj", "{7ED1C1E2-B0A0-43A8-B914-FF0532A7E6B3}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "example-nfrx-privacy-filter", "example-nfrx-privacy-filter\example-nfrx-privacy-filter.csproj", "{280F8F4A-AEE9-4D4F-AB40-42E3ECD954BF}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "example-nfrx-ocr", "example-nfrx-ocr\example-nfrx-ocr.csproj", "{1CC67E3B-6876-4699-B269-2BA3934D2BC9}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -47,6 +51,14 @@ Global
 		{7ED1C1E2-B0A0-43A8-B914-FF0532A7E6B3}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{7ED1C1E2-B0A0-43A8-B914-FF0532A7E6B3}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{7ED1C1E2-B0A0-43A8-B914-FF0532A7E6B3}.Release|Any CPU.Build.0 = Release|Any CPU
+		{280F8F4A-AEE9-4D4F-AB40-42E3ECD954BF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{280F8F4A-AEE9-4D4F-AB40-42E3ECD954BF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{280F8F4A-AEE9-4D4F-AB40-42E3ECD954BF}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{280F8F4A-AEE9-4D4F-AB40-42E3ECD954BF}.Release|Any CPU.Build.0 = Release|Any CPU
+		{1CC67E3B-6876-4699-B269-2BA3934D2BC9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{1CC67E3B-6876-4699-B269-2BA3934D2BC9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{1CC67E3B-6876-4699-B269-2BA3934D2BC9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{1CC67E3B-6876-4699-B269-2BA3934D2BC9}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
