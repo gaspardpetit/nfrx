@@ -54,6 +54,7 @@ func New(cfg config.ServerConfig, stateReg *serverstate.Registry, plugins []plug
 		Data: func() interface{} {
 			return map[string]any{
 				"drainable_inflight": inflight.DrainableCount(),
+				"draining":           serverstate.IsDraining(),
 			}
 		},
 		HTML: func() string {

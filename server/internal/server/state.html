@@ -318,10 +318,13 @@ button:disabled { opacity: .55; cursor: default; }
 <main class="page">
   <header class="page-head">
     <h1>nfrx status</h1>
-    <div class="connection" id="worker-connection">
-      <span class="stream" id="stream-status" role="status">Connecting</span>
-      <span id="last-updated">Awaiting data</span>
-      <button id="access-token" type="button" hidden>Access token</button>
+    <div class="connection">
+      <span class="status" data-tone="warn" id="broker-drain" role="status" hidden></span>
+      <div class="connection" id="worker-connection">
+        <span class="stream" id="stream-status" role="status">Connecting</span>
+        <span id="last-updated">Awaiting data</span>
+        <button id="access-token" type="button" hidden>Access token</button>
+      </div>
     </div>
   </header>
   <nav id="views" class="tabs" aria-label="State views"><a href="#workers" aria-current="page">Workers</a><a href="#activity">Client activity</a></nav>
@@ -398,7 +401,6 @@ button:disabled { opacity: .55; cursor: default; }
     </section>
   </section>
 
-  <details class="raw" id="broker-details" hidden><summary>Broker diagnostics</summary><p><span id="broker-inflight">0</span> active requests tracked for graceful shutdown</p></details>
 </main>
 <script>
 const byId = id => document.getElementById(id);
@@ -853,6 +855,12 @@ function render() {
     else link.removeAttribute('aria-current');
   }
   byId('worker-connection').hidden = selected === 'activity';
+  const drain = byId('broker-drain');
+  drain.hidden = plugins.server?.draining !== true;
+  if (!drain.hidden) {
+    const count = plugins.server.drainable_inflight;
+    drain.textContent = 'Draining · ' + formatCount(count) + (count === 1 ? ' active request' : ' active requests');
+  }
   byId('overview').hidden = selected !== 'workers';
   const showActivity = requestViews.has(selected);
   const nextActivityView = showActivity ? selected : null;
@@ -868,9 +876,6 @@ function render() {
     byId('activity-status').textContent = 'Loading activity…';
   }
   byId('activity').hidden = !showActivity;
-  byId('broker-details').hidden = selected !== 'workers' || !plugins.server;
-  if (plugins.server) byId('broker-inflight').textContent = formatCount(plugins.server.drainable_inflight);
-  if (requested === 'server') byId('broker-details').open = true;
   for (const [id, panel] of panels) {
     panel.hidden = id !== selected;
     panel.querySelector('h2').textContent = nameOf(id);
