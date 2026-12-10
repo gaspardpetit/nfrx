@@ -55,7 +55,7 @@ These endpoints are present when the `llm` plugin is enabled.
 | Verb & Endpoint | Parameters | Description | Auth |
 | --- | --- | --- | --- |
 | `POST /api/llm/v1/chat/completions` | Body `{ model: string, messages: [{role: string, content: string}], stream?: bool, ... }` | Proxy OpenAI chat completions. | API key |
-| `POST /api/llm/v1/responses` | Body `{ model: string, input: any, stream?: bool, ... }` | Proxy OpenAI responses. | API key |
+| `POST /api/llm/v1/responses` | Body `{ model: string, input: any, stream?: bool, prompt_cache_key?: string, ... }` | Proxy OpenAI responses. | API key |
 | `POST /api/llm/v1/embeddings` | Body `{ model: string, input: any, ... }` | Proxy OpenAI embeddings; large input arrays are automatically batched per worker. | API key |
 | `GET /api/llm/v1/models` | – | List models. | API key |
 | `GET /api/llm/v1/models/{id}` | Path `{id}` | Get model details. | API key |
@@ -64,6 +64,18 @@ These endpoints are present when the `llm` plugin is enabled.
 | `POST /api/llm/id/{id}/v1/embeddings` | Path `{id}`; Body `{ model: string, input: any, ... }` | Proxy OpenAI embeddings to a specific connected worker. | API key |
 | `GET /api/llm/id/{id}/v1/models` | Path `{id}` | List models advertised by a specific connected worker. | API key |
 | `GET /api/llm/id/{id}/v1/models/{model}` | Path `{id}`, `{model}` | Get model details from a specific connected worker. | API key |
+
+For pooled Responses requests, `prompt_cache_key` is an optional opaque routing hint.
+For each requested model and key, the broker prefers the last worker that accepted a
+dispatch when it has capacity and is among the best model matches. Otherwise, the
+broker uses its normal scheduler. Worker-targeted routes retain their explicit target.
+
+Affinity is local to one broker process and shared by callers using the same model
+and key. Use application-scoped opaque keys to separate affinity groups. The broker
+stores a digest, accepts keys up to 1,024 bytes for affinity, and keeps at most 4,096
+entries. Each successful dispatch refreshes its entry for 24 hours. A broker restart
+or capacity eviction can remove entries sooner. The broker forwards the original
+request body. Backend prompt-cache lifetime and actual cache hits are independent.
 
 ## Audio Transcription API
 

@@ -8,9 +8,13 @@ import (
 
 // ResponsesHandler handles POST /api/llm/v1/responses with the same dispatch and queue semantics as chat completions.
 func ResponsesHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics spi.Metrics, opts Options, queue *CompletionQueue) http.HandlerFunc {
-	return generationProxyHandler(reg, sched, metrics, opts, queue, generationProxySpec{
+	spec := generationProxySpec{
 		endpointPath:      "/responses",
 		operationName:     "llm.response",
 		queueStatusWriter: queueStatusWriter,
-	})
+	}
+	if _, ok := sched.(affinityScheduler); ok {
+		spec.affinity = &promptAffinity{}
+	}
+	return generationProxyHandler(reg, sched, metrics, opts, queue, spec)
 }

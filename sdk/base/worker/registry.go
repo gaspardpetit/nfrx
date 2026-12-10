@@ -34,6 +34,43 @@ type Worker struct {
 // NameValue safely returns the worker's name.
 func (w *Worker) NameValue() string { w.mu.Lock(); defer w.mu.Unlock(); return w.Name }
 
+func (w *Worker) InFlightValue() int { w.mu.Lock(); defer w.mu.Unlock(); return w.InFlight }
+
+// TryDispatchJob reserves capacity and enqueues a job on the same worker
+// session. This keeps dispatch atomic with disconnect and capacity updates.
+func (w *Worker) TryDispatchJob(id string, ch chan interface{}, msg interface{}) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed || w.InFlight >= w.MaxConcurrency {
+		return false
+	}
+	select {
+	case w.Send <- msg:
+		w.Jobs[id] = ch
+		w.InFlight++
+		return true
+	default:
+		return false
+	}
+}
+
+func (w *Worker) ReleaseJobSlot() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.InFlight > 0 {
+		w.InFlight--
+	}
+}
+
+func (w *Worker) TrySend(msg interface{}) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	select {
+	case w.Send <- msg:
+	default:
+	}
+}
+
 func (w *Worker) SendChan() chan interface{} {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -156,18 +193,21 @@ func (r *Registry) WorkersForLabel(model string) []*Worker {
 }
 
 func (r *Registry) IncInFlight(id string) {
-	r.mu.Lock()
-	if w, ok := r.workers[id]; ok {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if w := r.workers[id]; w != nil {
+		w.mu.Lock()
 		w.InFlight++
+		w.mu.Unlock()
 	}
-	r.mu.Unlock()
 }
+
 func (r *Registry) DecInFlight(id string) {
-	r.mu.Lock()
-	if w, ok := r.workers[id]; ok && w.InFlight > 0 {
-		w.InFlight--
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if w := r.workers[id]; w != nil {
+		w.ReleaseJobSlot()
 	}
-	r.mu.Unlock()
 }
 
 // Snapshot returns a point-in-time slice of worker pointers.

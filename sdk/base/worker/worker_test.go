@@ -404,3 +404,56 @@ func TestRegistryOnBecameEmptyFiresOnPrune(t *testing.T) {
 		t.Fatalf("expected onBecameEmpty callback to fire")
 	}
 }
+
+func TestPromptAffinityPreferenceRespectsScoreAndCapacity(t *testing.T) {
+	reg := NewRegistry()
+	preferred := &Worker{ID: "preferred", Labels: map[string]bool{"m": true}, InFlight: 1, MaxConcurrency: 2}
+	other := &Worker{ID: "other", Labels: map[string]bool{"m": true}, MaxConcurrency: 2}
+	reg.Add(preferred)
+	reg.Add(other)
+	sched := NewScoreSchedulerWithMinScore(reg, DefaultExactMatchScorer{}, 1)
+
+	assertPick := func(want, excluded string) {
+		t.Helper()
+		got, err := sched.PickWorkerWithPreference("m", preferred.ID, excluded)
+		if err != nil || got.ID != want {
+			t.Fatalf("pick = %v, %v, want %s", got, err, want)
+		}
+	}
+	assertPick("preferred", "")
+	assertPick("other", "preferred")
+	reg.IncInFlight(preferred.ID)
+	assertPick("other", "")
+	reg.DecInFlight(preferred.ID)
+	reg.UpdateLabels(preferred.ID, []string{"another-model"})
+	assertPick("other", "")
+}
+
+func TestGenerationAndRegistryShareInFlightCounter(t *testing.T) {
+	reg := NewRegistry()
+	w := &Worker{
+		ID: "worker", MaxConcurrency: 2,
+		Send: make(chan interface{}, 1), Jobs: make(map[string]chan interface{}),
+	}
+	reg.Add(w)
+	var tasks sync.WaitGroup
+	tasks.Go(func() {
+		for range 1000 {
+			reg.IncInFlight(w.ID)
+			reg.DecInFlight(w.ID)
+		}
+	})
+	for range 1000 {
+		if !w.TryDispatchJob("generation", make(chan interface{}), struct{}{}) {
+			t.Error("generation dispatch lost an available slot")
+			break
+		}
+		<-w.Send
+		w.RemoveJob("generation")
+		w.ReleaseJobSlot()
+	}
+	tasks.Wait()
+	if got := w.InFlightValue(); got != 0 {
+		t.Fatalf("in-flight count = %d, want 0", got)
+	}
+}
