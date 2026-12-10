@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,8 +47,15 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 			Model          string          `json:"model"`
 			Stream         bool            `json:"stream"`
 			PromptCacheKey json.RawMessage `json:"prompt_cache_key"`
+			ServiceTier    json.RawMessage `json:"service_tier"`
 		}
 		_ = json.Unmarshal(body, &meta)
+		tier, err := parseServiceTier(meta.ServiceTier)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		reserve := min(100, max(0, opts.FlexReservePercent))
 
 		var key affinityKey
 		useAffinity := false
@@ -106,44 +114,50 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 			}
 		}
 
-		tryDispatch := func() (bool, spi.WorkerRef, chan interface{}) {
-			var wk spi.WorkerRef
-			var err error
+		var worker spi.WorkerRef
+		var ch chan interface{}
+		pick := func(preferred, excluded string) (spi.WorkerRef, error) {
+			return pickGenerationWorker(sched, meta.Model, preferred, excluded, tier, reserve)
+		}
+		request := queuedRequest{id: reqID, model: meta.Model, tier: tier, canDispatch: func() bool {
+			_, err := pick("", "")
+			return ctx.Err() == nil && err == nil
+		}}
+		dispatch := func() bool {
+			if ctx.Err() != nil {
+				return false
+			}
+			preferred := ""
 			if useAffinity {
-				preferred := spec.affinity.lookup(key, time.Now())
-				wk, err = sched.(affinityScheduler).PickWorkerWithPreference(meta.Model, preferred, "")
-			} else {
-				wk, err = sched.PickWorker(meta.Model)
+				preferred = spec.affinity.lookup(key, time.Now())
 			}
+			wk, err := pick(preferred, "")
 			if err != nil {
-				return false, nil, nil
+				return false
 			}
-			exact := reg.WorkersForLabel(meta.Model)
-			ch := make(chan interface{}, 16)
+			ch = make(chan interface{}, 16)
 			msg := ctrl.HTTPProxyRequestMessage{Type: "http_proxy_request", RequestID: reqID, Method: http.MethodPost, Path: spec.endpointPath, Headers: headers, Stream: meta.Stream, Body: body}
-			if !enqueueGeneration(reg, wk, reqID, ch, msg) {
-				if !useAffinity {
-					return false, nil, nil
+			if !enqueueGeneration(reg, wk, reqID, ch, msg, tier, reserve) {
+				if !useAffinity && tier != tierFlex {
+					return false
 				}
-				wk, err = sched.(affinityScheduler).PickWorkerWithPreference(meta.Model, "", wk.ID())
+				wk, err = pick("", wk.ID())
 				ch = make(chan interface{}, 16)
-				if err != nil || !enqueueGeneration(reg, wk, reqID, ch, msg) {
-					return false, nil, nil
+				if err != nil || !enqueueGeneration(reg, wk, reqID, ch, msg, tier, reserve) {
+					return false
 				}
 			}
+			worker = wk
 			if useAffinity {
 				spec.affinity.remember(key, wk.ID(), time.Now())
 			}
-			if len(exact) == 0 {
-				if key, ok := ctrl.AliasKey(meta.Model); ok {
-					logx.Log.Info().Str("event", "alias_fallback").Str("requested_id", meta.Model).Str("alias_key", key).Str("worker_id", wk.ID()).Str("worker_name", wk.Name()).Msg("alias fallback")
-				}
+			return true
+		}
+		tryDispatch := func() bool {
+			if queue != nil && opts.QueueSize > 0 {
+				return queue.tryDispatch(request, dispatch)
 			}
-			basemetrics.RecordStart("llm", "worker", spec.operationName, meta.Model)
-			metrics.RecordJobStart(wk.ID())
-			metrics.SetWorkerStatus(wk.ID(), spi.StatusWorking)
-			logx.Log.Info().Str("request_id", logID).Str("worker_id", wk.ID()).Str("worker_name", wk.Name()).Str("model", meta.Model).Bool("stream", meta.Stream).Str("path", spec.endpointPath).Msg("dispatch")
-			return true, wk, ch
+			return dispatch()
 		}
 
 		modelSupported := func(model string) bool {
@@ -160,8 +174,7 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 			return false
 		}
 
-		dispatched, worker, ch := tryDispatch()
-		if !dispatched {
+		if !tryDispatch() {
 			if queue == nil || opts.QueueSize == 0 {
 				if !modelSupported(meta.Model) {
 					http.Error(w, "no worker", http.StatusNotFound)
@@ -176,7 +189,7 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 				http.Error(w, "no worker", http.StatusNotFound)
 				return
 			}
-			if pos, ok := queue.Enter(reqID, meta.Model); !ok {
+			if pos, ok := queue.enter(request); !ok {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusServiceUnavailable)
 				_, _ = w.Write([]byte(`{"error":"worker_busy"}`))
@@ -204,18 +217,8 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 						http.Error(w, "no worker", http.StatusNotFound)
 						return
 					}
-					if queue.IsFirstDispatchable(reqID, func(model string) bool {
-						if !modelSupported(model) {
-							return false
-						}
-						_, err := sched.PickWorker(model)
-						return err == nil
-					}) {
-						if d, wk, c := tryDispatch(); d {
-							queue.Leave(reqID)
-							worker, ch = wk, c
-							goto PROXY
-						}
+					if tryDispatch() {
+						goto PROXY
 					}
 				case <-func() <-chan time.Time {
 					if statusTicker != nil {
@@ -231,6 +234,15 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 		}
 
 	PROXY:
+		if !slices.ContainsFunc(reg.WorkerModels(worker.ID()), func(model spi.ModelInfo) bool { return model.ID == meta.Model }) {
+			if alias, ok := ctrl.AliasKey(meta.Model); ok {
+				logx.Log.Info().Str("event", "alias_fallback").Str("requested_id", meta.Model).Str("alias_key", alias).Str("worker_id", worker.ID()).Str("worker_name", worker.Name()).Msg("alias fallback")
+			}
+		}
+		basemetrics.RecordStart("llm", "worker", spec.operationName, meta.Model)
+		metrics.RecordJobStart(worker.ID())
+		metrics.SetWorkerStatus(worker.ID(), spi.StatusWorking)
+		logx.Log.Info().Str("request_id", logID).Str("worker_id", worker.ID()).Str("worker_name", worker.Name()).Str("model", meta.Model).Bool("stream", meta.Stream).Str("path", spec.endpointPath).Msg("dispatch")
 		defer func() {
 			if worker != nil {
 				worker.RemoveJob(reqID)
@@ -425,7 +437,16 @@ type generationDispatcher interface {
 	TrySend(interface{})
 }
 
-func enqueueGeneration(reg spi.WorkerRegistry, worker spi.WorkerRef, id string, ch chan interface{}, msg ctrl.HTTPProxyRequestMessage) bool {
+func enqueueGeneration(reg spi.WorkerRegistry, worker spi.WorkerRef, id string, ch chan interface{}, msg ctrl.HTTPProxyRequestMessage, tier serviceTier, reserve int) bool {
+	if tier == tierFlex {
+		if dispatcher, ok := worker.(interface {
+			generationDispatcher
+			TryDispatchJobWithReserve(string, chan interface{}, interface{}, int) bool
+		}); ok {
+			return dispatcher.TryDispatchJobWithReserve(id, ch, msg, reserve)
+		}
+		return false
+	}
 	if dispatcher, ok := worker.(generationDispatcher); ok {
 		return dispatcher.TryDispatchJob(id, ch, msg)
 	}

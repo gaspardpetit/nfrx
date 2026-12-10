@@ -60,6 +60,10 @@ func (s *ScoreThenLeastBusyScheduler) PickWorker(task string) (*Worker, error) {
 // PickWorkerWithPreference favors a compatible worker among the highest-scoring
 // candidates. Exclude a worker whose dispatch failed when retrying.
 func (s *ScoreThenLeastBusyScheduler) PickWorkerWithPreference(task, preferredID, excludedID string) (*Worker, error) {
+	return s.PickWorkerWithReserve(task, preferredID, excludedID, 0)
+}
+
+func (s *ScoreThenLeastBusyScheduler) PickWorkerWithReserve(task, preferredID, excludedID string, reservePercent int) (*Worker, error) {
 	s.Reg.mu.RLock()
 	// snapshot pointers; we won't mutate workers inside lock except reading fields
 	workers := make([]*Worker, 0, len(s.Reg.workers))
@@ -74,7 +78,7 @@ func (s *ScoreThenLeastBusyScheduler) PickWorkerWithPreference(task, preferredID
 	)
 	for _, w := range workers {
 		w.mu.Lock()
-		capOK := !w.closed && w.ID != excludedID && w.InFlight < w.MaxConcurrency
+		capOK := w.ID != excludedID && w.canDispatch(reservePercent)
 		score := 0.0
 		if capOK {
 			// Score under worker lock to avoid races with model updates

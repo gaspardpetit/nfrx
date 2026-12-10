@@ -57,7 +57,8 @@ func (p *Plugin) RegisterRoutes(r spi.Router) {
 		mpe := opt.Int(p.srvOpts.PluginOptions, p.ID(), "max_parallel_embeddings", 8)
 		qsz := opt.Int(p.srvOpts.PluginOptions, p.ID(), "queue_size", 100)
 		qus := opt.Int(p.srvOpts.PluginOptions, p.ID(), "queue_update_seconds", 10)
-		oa := openai.Options{RequestTimeout: p.srvOpts.RequestTimeout, MaxParallelEmbeddings: mpe, QueueSize: qsz, QueueUpdateSeconds: qus}
+		reserve := min(100, max(0, opt.Int(p.srvOpts.PluginOptions, p.ID(), "flex_reserve_percent", 50)))
+		oa := openai.Options{FlexReservePercent: reserve, RequestTimeout: p.srvOpts.RequestTimeout, MaxParallelEmbeddings: mpe, QueueSize: qsz, QueueUpdateSeconds: qus}
 		// Adapt internal control plane to SPI
 		wr := llmadapt.NewWorkerRegistry(p.reg)
 		sch := llmadapt.NewScheduler(p.sch)

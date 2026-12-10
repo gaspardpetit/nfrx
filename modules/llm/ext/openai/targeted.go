@@ -56,17 +56,26 @@ type targetedScheduler struct {
 }
 
 func (s targetedScheduler) PickWorker(model string) (spi.WorkerRef, error) {
-	workers := s.reg.WorkersForLabel(model)
-	if len(workers) == 0 {
-		return nil, errors.New("no worker")
-	}
-	best := workers[0]
-	for _, w := range workers[1:] {
-		if w.InFlight() < best.InFlight() {
-			best = w
+	return s.PickWorkerWithReserve(model, "", "", 0)
+}
+
+func (s targetedScheduler) PickWorkerWithReserve(model, _, excluded string, reservePercent int) (spi.WorkerRef, error) {
+	if s.targetID != excluded {
+		for _, w := range s.reg.WorkersForLabel(model) {
+			if w.ID() != s.targetID {
+				continue
+			}
+			// The worker can fill up after the registry returns its candidates.
+			if worker, ok := w.(interface{ CanDispatchWithReserve(int) bool }); ok {
+				if worker.CanDispatchWithReserve(reservePercent) {
+					return w, nil
+				}
+			} else if reservePercent == 0 {
+				return w, nil
+			}
 		}
 	}
-	return best, nil
+	return nil, errors.New("no worker")
 }
 
 func targetFromRequest(reg spi.WorkerRegistry, r *http.Request) (spi.WorkerRegistry, spi.Scheduler, string) {

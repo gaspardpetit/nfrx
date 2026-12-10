@@ -54,16 +54,38 @@ These endpoints are present when the `llm` plugin is enabled.
 
 | Verb & Endpoint | Parameters | Description | Auth |
 | --- | --- | --- | --- |
-| `POST /api/llm/v1/chat/completions` | Body `{ model: string, messages: [{role: string, content: string}], stream?: bool, ... }` | Proxy OpenAI chat completions. | API key |
-| `POST /api/llm/v1/responses` | Body `{ model: string, input: any, stream?: bool, prompt_cache_key?: string, ... }` | Proxy OpenAI responses. | API key |
+| `POST /api/llm/v1/chat/completions` | Body `{ model: string, messages: [{role: string, content: string}], stream?: bool, service_tier?: string, ... }` | Proxy OpenAI chat completions. | API key |
+| `POST /api/llm/v1/responses` | Body `{ model: string, input: any, stream?: bool, service_tier?: string, prompt_cache_key?: string, ... }` | Proxy OpenAI responses. | API key |
 | `POST /api/llm/v1/embeddings` | Body `{ model: string, input: any, ... }` | Proxy OpenAI embeddings; large input arrays are automatically batched per worker. | API key |
 | `GET /api/llm/v1/models` | – | List models. | API key |
 | `GET /api/llm/v1/models/{id}` | Path `{id}` | Get model details. | API key |
-| `POST /api/llm/id/{id}/v1/chat/completions` | Path `{id}`; Body `{ model: string, messages: [{role: string, content: string}], stream?: bool, ... }` | Proxy OpenAI chat completions to a specific connected worker. | API key |
-| `POST /api/llm/id/{id}/v1/responses` | Path `{id}`; Body `{ model: string, input: any, stream?: bool, ... }` | Proxy OpenAI responses to a specific connected worker. | API key |
+| `POST /api/llm/id/{id}/v1/chat/completions` | Path `{id}`; Body `{ model: string, messages: [{role: string, content: string}], stream?: bool, service_tier?: string, ... }` | Proxy OpenAI chat completions to a specific connected worker. | API key |
+| `POST /api/llm/id/{id}/v1/responses` | Path `{id}`; Body `{ model: string, input: any, stream?: bool, service_tier?: string, ... }` | Proxy OpenAI responses to a specific connected worker. | API key |
 | `POST /api/llm/id/{id}/v1/embeddings` | Path `{id}`; Body `{ model: string, input: any, ... }` | Proxy OpenAI embeddings to a specific connected worker. | API key |
 | `GET /api/llm/id/{id}/v1/models` | Path `{id}` | List models advertised by a specific connected worker. | API key |
 | `GET /api/llm/id/{id}/v1/models/{model}` | Path `{id}`, `{model}` | Get model details from a specific connected worker. | API key |
+
+### Service tiers
+
+Chat Completions and Responses share a generation queue. `service_tier` accepts
+`priority`, `default`, and `flex`. `fast` is an alias for `priority`. Omission,
+`null`, and `auto` use `default`. Unsupported values return HTTP 400. nfrx
+forwards the original request body to the worker.
+
+The broker dispatches eligible requests in tier order and preserves arrival order
+within each tier. An earlier request that cannot currently dispatch does not
+block a later eligible request. Active jobs run to completion. Explicitly
+targeted requests use the same tier rules with eligibility limited to their
+chosen worker.
+
+A `flex` dispatch must leave at least
+`ceil(max_concurrency × flex_reserve_percent / 100)` slots free on its worker.
+All active requests count toward occupancy. By default the reserve is 50%, so a
+two-slot worker must be idle before admitting one flex request. Priority and
+default requests can use all available slots. At 0% there is no flex reserve.
+At 100% no worker can admit flex. Flex requests that cannot dispatch use the
+normal bounded queue, or receive the usual busy response when queueing is
+disabled or the queue is full.
 
 For pooled Responses requests, `prompt_cache_key` is an optional opaque routing hint.
 For each requested model and key, the broker prefers the last worker that accepted a

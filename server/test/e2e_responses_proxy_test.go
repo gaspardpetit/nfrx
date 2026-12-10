@@ -251,3 +251,115 @@ func TestE2EResponsesPromptCacheAffinity(t *testing.T) {
 	complete(beta, fourth, fourthDone)
 	complete(beta, fifth, fifthDone)
 }
+
+func TestE2EGenerationServiceTiers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	cfg := config.ServerConfig{ClientKey: "secret", APIKey: "apikey", RequestTimeout: 5 * time.Second}
+	options := spi.Options{RequestTimeout: cfg.RequestTimeout, ClientKey: cfg.ClientKey}
+	llmPlugin := llm.New(adapters.ServerState{}, "test", "", "", options, nil)
+	srv := httptest.NewServer(server.New(cfg, serverstate.NewRegistry(), []plugin.Plugin{llmPlugin}))
+	defer func() { cancel(); srv.Close() }()
+	wsURL := strings.Replace(srv.URL, "http", "ws", 1) + "/api/llm/connect"
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + cfg.ClientKey}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+	if err := wsjson.Write(ctx, conn, ctrl.RegisterMessage{
+		Type: "register", ClientKey: cfg.ClientKey, WorkerID: "two-slots", Models: []string{"model"}, MaxConcurrency: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var ack ctrl.RegisterAckMessage
+	if err := wsjson.Read(ctx, conn, &ack); err != nil || ack.Type != "register_ack" {
+		t.Fatalf("register: %+v, %v", ack, err)
+	}
+
+	submit := func(path, tier string) <-chan *http.Response {
+		t.Helper()
+		body := fmt.Sprintf(`{"model":"model","stream":true,"service_tier":%q}`, tier)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/api/llm/v1"+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+		result := make(chan *http.Response, 1)
+		go func() {
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil && ctx.Err() == nil {
+				t.Errorf("submit %s: %v", tier, err)
+			}
+			result <- resp
+		}()
+		return result
+	}
+	waitQueued := func(result <-chan *http.Response) *http.Response {
+		t.Helper()
+		resp := <-result
+		if resp == nil {
+			t.Fatal("missing queued response")
+		}
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		var prefix = make([]byte, len("event: nfrx.queue\n"))
+		if _, err := io.ReadFull(resp.Body, prefix); err != nil || string(prefix) != "event: nfrx.queue\n" || resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected queue event, got %q, %v", prefix, err)
+		}
+		return resp
+	}
+	dispatch := func(path, tier string) string {
+		t.Helper()
+		var msg ctrl.HTTPProxyRequestMessage
+		if err := wsjson.Read(ctx, conn, &msg); err != nil {
+			t.Fatal(err)
+		}
+		if msg.Path != path || !bytes.Contains(msg.Body, []byte(fmt.Sprintf(`"service_tier":%q`, tier))) {
+			t.Fatalf("dispatch = %s %s, want %s %s", msg.Path, msg.Body, path, tier)
+		}
+		return msg.RequestID
+	}
+	finish := func(id string) {
+		t.Helper()
+		if err := wsjson.Write(ctx, conn, ctrl.HTTPProxyResponseHeadersMessage{
+			Type: "http_proxy_response_headers", RequestID: id, Status: http.StatusOK,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := wsjson.Write(ctx, conn, ctrl.HTTPProxyResponseEndMessage{
+			Type: "http_proxy_response_end", RequestID: id,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drainResponse := func(resp *http.Response) {
+		t.Helper()
+		if resp == nil {
+			t.Fatal("missing completion response")
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if _, err := io.Copy(io.Discard, resp.Body); err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("completion: status %d, %v", resp.StatusCode, err)
+		}
+	}
+
+	first := submit("/chat/completions", "flex")
+	firstID := dispatch("/chat/completions", "flex")
+	// A flex request is already running, but Responses can use its reserved slot.
+	interactive := submit("/responses", "default")
+	interactiveID := dispatch("/responses", "default")
+	queuedFlex := waitQueued(submit("/responses", "flex"))
+	queuedDefault := waitQueued(submit("/responses", "default"))
+	queuedPriority := waitQueued(submit("/chat/completions", "priority"))
+
+	finish(interactiveID)
+	drainResponse(<-interactive)
+	finish(dispatch("/chat/completions", "priority"))
+	drainResponse(queuedPriority)
+	normalID := dispatch("/responses", "default")
+	finish(firstID)
+	drainResponse(<-first)
+	finish(normalID)
+	drainResponse(queuedDefault)
+	finish(dispatch("/responses", "flex"))
+	drainResponse(queuedFlex)
+}
