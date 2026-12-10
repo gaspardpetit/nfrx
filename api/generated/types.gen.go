@@ -5,6 +5,8 @@ package generated
 
 import (
 	"time"
+
+	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 const (
@@ -165,6 +167,18 @@ type TransferRequestResponse struct {
 	Properties *map[string]interface{} `json:"properties,omitempty"`
 	ReaderUrl  *string                 `json:"reader_url,omitempty"`
 	WriterUrl  *string                 `json:"writer_url,omitempty"`
+}
+
+// PostApiJobsBatchesBatchIdInputParams defines parameters for PostApiJobsBatchesBatchIdInput.
+type PostApiJobsBatchesBatchIdInputParams struct {
+	// StreamId Client-generated session UUID shared by the input and output streams.
+	StreamId openapi_types.UUID `form:"stream_id" json:"stream_id"`
+}
+
+// GetApiJobsBatchesBatchIdOutputParams defines parameters for GetApiJobsBatchesBatchIdOutput.
+type GetApiJobsBatchesBatchIdOutputParams struct {
+	// StreamId Client-generated session UUID shared by the input and output streams.
+	StreamId openapi_types.UUID `form:"stream_id" json:"stream_id"`
 }
 
 // GetApiJobsStreamParams defines parameters for GetApiJobsStream.

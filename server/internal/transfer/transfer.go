@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -47,8 +48,9 @@ type channel struct {
 }
 
 type endpoint struct {
-	w http.ResponseWriter
-	r *http.Request
+	source io.Reader
+	sink   io.Writer
+	finish func() error
 }
 
 func NewRegistry(ttl time.Duration) *Registry {
@@ -158,7 +160,6 @@ func (r *Registry) CancelPending(id string) {
 		return
 	}
 	delete(r.channels, id)
-	ch.timer.Stop()
 	ch.closeLocked(ErrClosed)
 }
 
@@ -171,6 +172,10 @@ func (ch *channel) close(err error) {
 func (ch *channel) closeLocked(err error) {
 	if ch.closed {
 		return
+	}
+	if ch.timer != nil {
+		ch.timer.Stop()
+		ch.timer = nil
 	}
 	ch.closed = true
 	ch.err = err
@@ -193,13 +198,16 @@ func (r *Registry) HandleCreate(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (r *Registry) HandleReader(w http.ResponseWriter, req *http.Request, id string) {
-	ep := &endpoint{w: w, r: req}
-	ch, err := r.Attach(id, Reader, ep)
+	sink := io.Writer(w)
+	if flusher, ok := w.(http.Flusher); ok {
+		sink = &flushWriter{w: w, f: flusher}
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	ch, err := r.Attach(id, Reader, &endpoint{sink: sink})
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/octet-stream")
 
 	ctx := req.Context()
 	select {
@@ -208,54 +216,73 @@ func (r *Registry) HandleReader(w http.ResponseWriter, req *http.Request, id str
 		writeError(w, ch.error())
 		return
 	case <-ctx.Done():
-		r.Close(id, ctx.Err())
-		return
+		r.CancelPending(id)
 	}
+	// The paired writer owns this ResponseWriter until it finishes.
 	<-ch.done
 }
 
 func (r *Registry) HandleWriter(w http.ResponseWriter, req *http.Request, id string) {
-	ep := &endpoint{w: w, r: req}
-	ch, err := r.Attach(id, Writer, ep)
+	err := r.Send(req.Context(), id, req.Body)
 	if err != nil {
-		writeError(w, err)
-		return
-	}
-	ctx := req.Context()
-	select {
-	case <-ch.ready:
-	case <-ch.done:
-		writeError(w, ch.error())
-		return
-	case <-ctx.Done():
-		r.Close(id, ctx.Err())
-		return
-	}
-	copyErr := pipe(ch)
-	r.Close(id, copyErr)
-	if copyErr != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "transfer_failed"})
+		if req.Context().Err() == nil {
+			writeError(w, err)
+		}
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 }
 
+// Send claims the writer side and streams directly to the existing reader.
+func (r *Registry) Send(ctx context.Context, id string, source io.Reader) error {
+	ch, err := r.Attach(id, Writer, &endpoint{source: source})
+	if err != nil {
+		return err
+	}
+	select {
+	case <-ch.ready:
+	case <-ch.done:
+		return ch.error()
+	case <-ctx.Done():
+		r.Close(id, ctx.Err())
+		return ctx.Err()
+	}
+	err = pipe(ch)
+	r.Close(id, err)
+	return err
+}
+
+// Receive claims the reader side. finish runs after all bytes have been
+// written and may wait for the consumer to acknowledge the result. Both
+// sink and finish must honor ctx since the writer can briefly outlive Receive.
+func (r *Registry) Receive(ctx context.Context, id string, sink io.Writer, finish func() error) error {
+	ch, err := r.Attach(id, Reader, &endpoint{sink: sink, finish: finish})
+	if err != nil {
+		return err
+	}
+	select {
+	case <-ch.done:
+		return ch.error()
+	case <-ctx.Done():
+		r.CancelPending(id)
+		return ctx.Err()
+	}
+}
+
 func pipe(ch *channel) error {
 	ch.mu.Lock()
-	reader := ch.reader
-	writer := ch.writer
+	reader, writer := ch.reader, ch.writer
 	ch.mu.Unlock()
 	if reader == nil || writer == nil {
 		return ErrClosed
 	}
-	flusher, _ := reader.w.(http.Flusher)
-	dst := io.Writer(reader.w)
-	if flusher != nil {
-		dst = &flushWriter{w: reader.w, f: flusher}
+	if _, err := io.CopyBuffer(reader.sink, writer.source, make([]byte, 32*1024)); err != nil {
+		return err
 	}
-	buf := make([]byte, 32*1024)
-	_, err := io.CopyBuffer(dst, writer.r.Body, buf)
-	return err
+	if reader.finish != nil {
+		return reader.finish()
+	}
+	return nil
 }
 
 type flushWriter struct {

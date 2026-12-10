@@ -163,6 +163,8 @@ Notes:
 | `GET /api/jobs/batches/{batch_id}` | Path `{batch_id}` | Get the complete batch snapshot. | API key or API roles |
 | `GET /api/jobs/batches/{batch_id}/events` | Path `{batch_id}` | Stream an initial snapshot and changed items over SSE. | API key or API roles |
 | `POST /api/jobs/batches/{batch_id}/cancel` | Path `{batch_id}` | Cancel pending and unfinished items. | API key or API roles |
+| `POST /api/jobs/batches/{batch_id}/input?stream_id={uuid}` | Framed binary request body | Upload page chunks and acknowledge result chunks. | API key or API roles |
+| `GET /api/jobs/batches/{batch_id}/output?stream_id={uuid}` | Path `{batch_id}`, query `stream_id` | Stream result chunks, credits, and transfer outcomes. | API key or API roles |
 | `GET /api/jobs/{job_id}` | Path `{job_id}` | Fetch current job status (polling). | API key or API roles |
 | `GET /api/jobs/{job_id}/events` | Path `{job_id}` | SSE stream of job events. | API key or API roles |
 | `POST /api/jobs/{job_id}/cancel` | Path `{job_id}` | Cancel a job. | API key or API roles |

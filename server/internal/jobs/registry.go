@@ -250,6 +250,8 @@ func (r *Registry) RegisterClientRoutes(router chi.Router) {
 	router.Get("/jobs/batches/{batch_id}", r.handleGetBatch)
 	router.Get("/jobs/batches/{batch_id}/events", r.handleBatchEvents)
 	router.Post("/jobs/batches/{batch_id}/cancel", r.handleCancelBatch)
+	router.Post("/jobs/batches/{batch_id}/input", r.handleBatchInput)
+	router.Get("/jobs/batches/{batch_id}/output", r.handleBatchOutput)
 	router.Get("/jobs/{job_id}", r.HandleGetJob)
 	router.Get("/jobs/{job_id}/events", r.HandleJobEvents)
 	router.Post("/jobs/{job_id}/cancel", r.HandleCancelJob)

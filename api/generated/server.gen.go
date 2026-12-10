@@ -29,6 +29,12 @@ type ServerInterface interface {
 	// Stream initial batch state and changed items
 	// (GET /api/jobs/batches/{batch_id}/events)
 	GetApiJobsBatchesBatchIdEvents(w http.ResponseWriter, r *http.Request, batchId string)
+	// Stream batch payload frames and acknowledge result frames
+	// (POST /api/jobs/batches/{batch_id}/input)
+	PostApiJobsBatchesBatchIdInput(w http.ResponseWriter, r *http.Request, batchId string, params PostApiJobsBatchesBatchIdInputParams)
+	// Stream and resume batch results, upload credits, and transfer outcomes
+	// (GET /api/jobs/batches/{batch_id}/output)
+	GetApiJobsBatchesBatchIdOutput(w http.ResponseWriter, r *http.Request, batchId string, params GetApiJobsBatchesBatchIdOutputParams)
 	// Claim the next queued job
 	// (POST /api/jobs/claim)
 	PostApiJobsClaim(w http.ResponseWriter, r *http.Request)
@@ -104,6 +110,18 @@ func (_ Unimplemented) PostApiJobsBatchesBatchIdCancel(w http.ResponseWriter, r 
 // Stream initial batch state and changed items
 // (GET /api/jobs/batches/{batch_id}/events)
 func (_ Unimplemented) GetApiJobsBatchesBatchIdEvents(w http.ResponseWriter, r *http.Request, batchId string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Stream batch payload frames and acknowledge result frames
+// (POST /api/jobs/batches/{batch_id}/input)
+func (_ Unimplemented) PostApiJobsBatchesBatchIdInput(w http.ResponseWriter, r *http.Request, batchId string, params PostApiJobsBatchesBatchIdInputParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Stream and resume batch results, upload credits, and transfer outcomes
+// (GET /api/jobs/batches/{batch_id}/output)
+func (_ Unimplemented) GetApiJobsBatchesBatchIdOutput(w http.ResponseWriter, r *http.Request, batchId string, params GetApiJobsBatchesBatchIdOutputParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -309,6 +327,98 @@ func (siw *ServerInterfaceWrapper) GetApiJobsBatchesBatchIdEvents(w http.Respons
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetApiJobsBatchesBatchIdEvents(w, r, batchId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// PostApiJobsBatchesBatchIdInput operation middleware
+func (siw *ServerInterfaceWrapper) PostApiJobsBatchesBatchIdInput(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	var err error
+
+	// ------------- Path parameter "batch_id" -------------
+	var batchId string
+
+	err = runtime.BindStyledParameterWithLocation("simple", false, "batch_id", runtime.ParamLocationPath, chi.URLParam(r, "batch_id"), &batchId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "batch_id", Err: err})
+		return
+	}
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PostApiJobsBatchesBatchIdInputParams
+
+	// ------------- Required query parameter "stream_id" -------------
+
+	if paramValue := r.URL.Query().Get("stream_id"); paramValue != "" {
+
+	} else {
+		siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "stream_id"})
+		return
+	}
+
+	err = runtime.BindQueryParameter("form", true, true, "stream_id", r.URL.Query(), &params.StreamId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "stream_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostApiJobsBatchesBatchIdInput(w, r, batchId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// GetApiJobsBatchesBatchIdOutput operation middleware
+func (siw *ServerInterfaceWrapper) GetApiJobsBatchesBatchIdOutput(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	var err error
+
+	// ------------- Path parameter "batch_id" -------------
+	var batchId string
+
+	err = runtime.BindStyledParameterWithLocation("simple", false, "batch_id", runtime.ParamLocationPath, chi.URLParam(r, "batch_id"), &batchId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "batch_id", Err: err})
+		return
+	}
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetApiJobsBatchesBatchIdOutputParams
+
+	// ------------- Required query parameter "stream_id" -------------
+
+	if paramValue := r.URL.Query().Get("stream_id"); paramValue != "" {
+
+	} else {
+		siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "stream_id"})
+		return
+	}
+
+	err = runtime.BindQueryParameter("form", true, true, "stream_id", r.URL.Query(), &params.StreamId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "stream_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetApiJobsBatchesBatchIdOutput(w, r, batchId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -798,6 +908,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/jobs/batches/{batch_id}/events", wrapper.GetApiJobsBatchesBatchIdEvents)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/jobs/batches/{batch_id}/input", wrapper.PostApiJobsBatchesBatchIdInput)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/jobs/batches/{batch_id}/output", wrapper.GetApiJobsBatchesBatchIdOutput)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/jobs/claim", wrapper.PostApiJobsClaim)

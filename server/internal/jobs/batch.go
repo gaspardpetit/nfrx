@@ -59,6 +59,7 @@ type jobBatch struct {
 	watchers    int
 	idleTimer   *time.Timer
 	retainTimer *time.Timer
+	streams     *batchStreams
 }
 
 type batchItemView struct {
@@ -314,6 +315,10 @@ func (r *Registry) cancelBatchLocked(batch *jobBatch, code string) {
 	}
 	batch.canceling, batch.cancelCode = true, code
 	batch.context = nil
+	if batch.streams != nil {
+		batch.streams.stop()
+		batch.streams = nil
+	}
 	revision := batch.notify()
 	for index := batch.next; index < len(batch.items); index++ {
 		item := &batch.items[index]
@@ -367,6 +372,9 @@ func (r *Registry) retainFinishedBatchLocked(batch *jobBatch) {
 	batch.retainTimer = time.AfterFunc(batchRetention, func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
+		if batch.streams != nil {
+			batch.streams.stop()
+		}
 		delete(r.batches, batch.id)
 		for _, item := range batch.items[:batch.next] {
 			delete(r.jobs, item.jobID)
