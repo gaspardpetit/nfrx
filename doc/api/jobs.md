@@ -490,6 +490,134 @@ X-User-Roles: <client_role>
 
 ---
 
+## Batch jobs
+
+Submit a list of ordinary Jobs API descriptors in one request. For example, to
+send two already-split PDF pages to OCR workers:
+
+```sh
+curl -X POST "$NFRX_BASE_URL/api/jobs/batches" \
+  -H "Authorization: Bearer $NFRX_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "max_active_jobs": 8,
+    "jobs": [
+      {"client_reference": "page-0", "type": "ocr.extract", "metadata": {"content_type": "application/pdf", "page_indices": [0]}},
+      {"client_reference": "page-1", "type": "ocr.extract", "metadata": {"content_type": "application/pdf", "page_indices": [1]}}
+    ]
+  }'
+```
+
+The broker returns `202` with a `batch_id` and a snapshot of all items. Each
+descriptor needs a unique `client_reference` within the batch. The broker accepts
+1 to 1,000 descriptors in a JSON body of up to 1 MiB. The admission window,
+`max_active_jobs`, defaults to 8 and can be set from 1 to 64. Queued and claimed
+jobs both count toward the window. When a job becomes terminal, the next
+descriptor is admitted. Worker claims and affinity rules apply as usual.
+
+For safe submission retries, send a client-generated UUID in the
+`Idempotency-Key` header. Retrying with the same bearer credential and identical
+request body returns the existing batch and its current snapshot. Reusing the
+key with a different body returns `409`. When there is no bearer credential,
+use a randomly generated UUID unique to the client request. Keys expire with
+their retained batch and do not survive broker restarts.
+
+- `GET /api/jobs/batches/{batch_id}` returns all items and the batch counts.
+- `GET /api/jobs/batches/{batch_id}/events` opens one SSE stream for the batch.
+  A `snapshot` event contains all items. Later `update` events contain the current
+  counts and only changed items. Updates may coalesce. Merge them in order by
+  `client_reference`. On reconnect, use the new full snapshot.
+- An admitted item has a `job_id` and is also visible through the ordinary Jobs
+  endpoints. Its job view contains `batch_id` and `client_reference`. Pending
+  items have no job ID.
+- Each item's `payloads` and `results` maps describe its existing transfer
+  channels. Serve the corresponding page or collect its result using the
+  channel's method and URL. Handle transfers concurrently and deduplicate by
+  `channel_id` across updates and reconnects. The batch request itself carries
+  descriptors only.
+- A batch is `completed` once every item is terminal. Inspect the individual
+  statuses or counts for failures and cancellations. To retry a failed item,
+  submit its descriptor again in a new job or batch.
+
+`POST /api/jobs/batches/{batch_id}/cancel` cancels pending and unfinished items
+while preserving terminal outcomes. Canceling an individual job through its
+ordinary endpoint affects only that item and frees a place in the window.
+Cancellation closes unpaired transfer channels. Paired transfers can finish,
+and existing workers see a conflict if they try to advance a canceled job.
+
+The batch SSE stream governs inactivity for its admitted jobs. If the last
+watcher disconnects, or none connects after submission, the batch expires after
+`JOBS_CLIENT_TTL`. Reconnect within that grace period to resume. A terminal batch
+and its jobs remain available for one hour. The broker holds up to 64 batches
+in memory, including retained terminal batches. A restart clears them.
+In `/api/state` and its SSE stream, `plugins.jobs.batches` reports batch and job
+counts plus per-batch progress for active and recent batches. The Jobs
+dashboard shows those counts in a Batches table.
+
+### Resumable batch transfers
+
+Clients can transfer batch payloads and results through two long-lived HTTP
+requests. Worker code still uses the existing per-job transfer channels.
+
+1. Generate a UUID and use it as `stream_id` on both requests. Open
+   `GET /api/jobs/batches/{batch_id}/output?stream_id={uuid}` and
+   `POST /api/jobs/batches/{batch_id}/input?stream_id={uuid}`. Set the POST
+   Content-Type to `application/vnd.nfrx.batch-transfer.v1`. GET returns the
+   same media type.
+2. Keep watching batch SSE for each item's transfer channel IDs. Send an open
+   frame for each payload or result channel you want to use. For a given
+   channel, use either these streams or its individual transfer URL.
+3. Keep reading output while writing input. For uploads, send one chunk
+   when you receive credit. For downloads, accept each chunk before
+   acknowledging it. Transfer frames for different channels may interleave.
+4. After acknowledging all results and observing a terminal batch status,
+   close the input body and close the output response. A normal input EOF
+   returns `204`.
+
+Each frame has a 29-byte header followed by its body. HTTP chunk boundaries are
+independent of frame boundaries.
+
+| Bytes | Field |
+| --- | --- |
+| 1 | Frame type |
+| 16 | Channel UUID in RFC 9562 byte order, with all zeros for Ping |
+| 8 | Unsigned byte offset, big-endian |
+| 4 | Unsigned body length, big-endian, at most 65,536 |
+| Variable | Body, empty unless specified below |
+
+| Type | Direction | Meaning |
+| --- | --- | --- |
+| 1 Open upload | Client to broker | Open a payload channel. Offset zero. |
+| 2 Open download | Client to broker | Open a result channel. Offset zero. |
+| 3 Data | Both | Nonempty bytes starting at the specified offset. |
+| 4 End | Both | Final byte count in the offset. Empty body. |
+| 5 Ack data | Client to broker | Acknowledge result bytes through the given exclusive offset. |
+| 6 Ack end | Client to broker | Acknowledge the complete result using the final offset from End. |
+| 7 Credit | Broker to client | Next upload offset the broker can accept. Send one Data or End at that offset. |
+| 8 Upload done | Broker to client | The payload transfer completed. Offset is the total byte count. |
+| 9 Transfer error | Broker to client | The channel failed. Body is a UTF-8 error code. |
+| 10 Ping | Both | Zero UUID and length. An offset of zero is a keep-alive. The broker echoes a nonzero client probe offset on output so the client can detect a stalled input connection. |
+
+Reopen a dropped request with the **same stream ID**. There may be one active
+connection per direction. If a previous connection is still detaching, the
+broker responds with `409` and the client can retry. Reopening output replays
+current credits, unacknowledged result chunks or End frames, and terminal
+upload acknowledgements or transfer errors. Repeating an Open frame likewise
+requests the current state of that channel. The client can resend an upload
+chunk at the requested offset. Already accepted chunks are ignored. For
+downloads, deduplicate complete frames by channel and offset and re-acknowledge
+any frame already stored by the client. An incomplete frame is discarded on
+disconnect.
+
+The broker retains transfer state in memory for up to one minute while either
+connection is absent. While a transfer is active, it can wait up to one minute
+for the next chunk or acknowledgement. Keep batch SSE connected to prevent the
+separate batch inactivity timer from expiring. Worker channel and request
+timeouts still apply. After a session expires or a broker restarts, retry
+affected jobs with new transfer channels. The broker buffers at most one
+unacknowledged result chunk per transfer. Workers receive a successful result
+upload response after the client acknowledges End.
+
 ## Status values
 
 Workers should use these job states when calling `/status`:

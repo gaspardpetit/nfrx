@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -47,9 +48,14 @@ type Registry struct {
 	workers       map[string]*WorkerActivity
 	stats         jobStats
 	typeStats     map[string]*jobStats
+	batches       map[string]*jobBatch
+	batchRequests map[batchRequestKey]*jobBatch
 }
 
 type Job struct {
+	BatchID            string
+	ClientReference    string
+	batchIndex         int
 	activity           *activity.Request
 	ID                 string
 	Type               string
@@ -142,6 +148,8 @@ type TransferRequest struct {
 }
 
 type JobView struct {
+	BatchID            string                   `json:"batch_id,omitempty"`
+	ClientReference    string                   `json:"client_reference,omitempty"`
 	ID                 string                   `json:"id"`
 	Type               string                   `json:"type"`
 	Status             string                   `json:"status"`
@@ -210,6 +218,7 @@ type JobTypeSummary struct {
 }
 
 type StateView struct {
+	Batches BatchState           `json:"batches"`
 	Types   []JobTypeSummary     `json:"types"`
 	Summary JobsSummary          `json:"summary"`
 	Workers []WorkerActivityView `json:"workers"`
@@ -228,6 +237,8 @@ func NewRegistry(tr *transfer.Registry, sseCloseDelay time.Duration, clientTTL t
 		clientTimers:  make(map[string]*time.Timer),
 		workers:       make(map[string]*WorkerActivity),
 		typeStats:     make(map[string]*jobStats),
+		batches:       make(map[string]*jobBatch),
+		batchRequests: make(map[batchRequestKey]*jobBatch),
 	}
 }
 
@@ -238,6 +249,12 @@ func (r *Registry) RegisterRoutes(router chi.Router) {
 
 func (r *Registry) RegisterClientRoutes(router chi.Router) {
 	router.Post("/jobs", r.HandleCreateJob)
+	router.Post("/jobs/batches", r.handleCreateBatch)
+	router.Get("/jobs/batches/{batch_id}", r.handleGetBatch)
+	router.Get("/jobs/batches/{batch_id}/events", r.handleBatchEvents)
+	router.Post("/jobs/batches/{batch_id}/cancel", r.handleCancelBatch)
+	router.Post("/jobs/batches/{batch_id}/input", r.handleBatchInput)
+	router.Get("/jobs/batches/{batch_id}/output", r.handleBatchOutput)
 	router.Get("/jobs/{job_id}", r.HandleGetJob)
 	router.Get("/jobs/{job_id}/events", r.HandleJobEvents)
 	router.Post("/jobs/{job_id}/cancel", r.HandleCancelJob)
@@ -261,6 +278,18 @@ func (r *Registry) HandleCreateJob(w http.ResponseWriter, req *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "missing_type"})
 		return
 	}
+	r.mu.Lock()
+	job := r.enqueueJobLocked(req.Context(), body)
+	r.signalLocked()
+	view := r.viewLocked(job)
+	r.publishLocked(job.ID, Event{Type: "status", Data: view})
+	r.mu.Unlock()
+	r.startClientTimerIfIdle(job.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"job_id": view.ID, "status": view.Status})
+}
+
+func (r *Registry) enqueueJobLocked(ctx context.Context, body CreateJobRequest) *Job {
+	now := time.Now()
 	job := &Job{
 		ID:          uuid.NewString(),
 		Type:        body.Type,
@@ -268,22 +297,16 @@ func (r *Registry) HandleCreateJob(w http.ResponseWriter, req *http.Request) {
 		Metadata:    body.Metadata,
 		WorkerID:    strings.TrimSpace(body.WorkerID),
 		WorkerGroup: strings.TrimSpace(body.WorkerGroup),
-		CreatedAt:   time.Now(),
-		UpdatedAt:   time.Now(),
+		CreatedAt:   now,
+		UpdatedAt:   now,
 	}
-	job.activity = activity.Start(req.Context(), activity.Record{
+	job.activity = activity.Start(ctx, activity.Record{
 		ID: job.ID, Service: "jobs", Operation: job.Type, TargetWorker: job.WorkerID, TargetGroup: job.WorkerGroup,
 	})
 	job.activity.Set(activity.Queued, "")
-	r.mu.Lock()
 	r.jobs[job.ID] = job
 	r.queue = append(r.queue, job.ID)
-	r.signalLocked()
-	view := r.viewLocked(job)
-	r.mu.Unlock()
-	r.publish(job.ID, Event{Type: "status", Data: view})
-	r.startClientTimerIfIdle(job.ID)
-	writeJSON(w, http.StatusOK, map[string]any{"job_id": view.ID, "status": view.Status})
+	return job
 }
 
 func (r *Registry) HandleGetJob(w http.ResponseWriter, req *http.Request) {
@@ -389,9 +412,6 @@ func (r *Registry) HandleCancelJob(w http.ResponseWriter, req *http.Request) {
 		status = job.Status
 		view = r.viewLocked(job)
 	} else {
-		if job.Status == StatusQueued {
-			r.removeFromQueue(jobID)
-		}
 		r.setJobStatusLocked(job, StatusCanceled, time.Now())
 		status = job.Status
 		view = r.viewLocked(job)
@@ -510,6 +530,12 @@ func (r *Registry) HandlePayloadRequest(w http.ResponseWriter, req *http.Request
 	if body.Key != nil {
 		key = strings.TrimSpace(*body.Key)
 	}
+	r.mu.Lock()
+	if !canRequestTransfer(job.Status) {
+		r.mu.Unlock()
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "invalid_state"})
+		return
+	}
 	channelID, expires := r.transfer.Create()
 	readerURL := "/api/transfer/" + channelID
 	writerURL := "/api/transfer/" + channelID
@@ -522,7 +548,6 @@ func (r *Registry) HandlePayloadRequest(w http.ResponseWriter, req *http.Request
 		Key:        key,
 		Properties: copyMap(body.Properties),
 	}
-	r.mu.Lock()
 	if job.Payloads == nil {
 		job.Payloads = make(map[string]*TransferInfo)
 	}
@@ -570,6 +595,12 @@ func (r *Registry) HandleResultRequest(w http.ResponseWriter, req *http.Request)
 	if body.Key != nil {
 		key = strings.TrimSpace(*body.Key)
 	}
+	r.mu.Lock()
+	if !canRequestTransfer(job.Status) {
+		r.mu.Unlock()
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "invalid_state"})
+		return
+	}
 	channelID, expires := r.transfer.Create()
 	readerURL := "/api/transfer/" + channelID
 	writerURL := "/api/transfer/" + channelID
@@ -582,7 +613,6 @@ func (r *Registry) HandleResultRequest(w http.ResponseWriter, req *http.Request)
 		Key:        key,
 		Properties: copyMap(body.Properties),
 	}
-	r.mu.Lock()
 	if job.Results == nil {
 		job.Results = make(map[string]*TransferInfo)
 	}
@@ -651,7 +681,7 @@ func (r *Registry) HandleStatusUpdate(w http.ResponseWriter, req *http.Request) 
 		r.clearClientTimer(jobID)
 	}
 	r.publish(jobID, Event{Type: "status", Data: view})
-	writeJSON(w, http.StatusOK, map[string]any{"status": job.Status})
+	writeJSON(w, http.StatusOK, map[string]any{"status": view.Status})
 }
 
 // claimNext returns a queue-change notification when no compatible job is
@@ -758,8 +788,8 @@ func (r *Registry) startClientTimerIfIdle(jobID string) {
 		return
 	}
 	r.mu.Lock()
-	subs := r.subs[jobID]
-	if len(subs) > 0 {
+	job := r.jobs[jobID]
+	if job == nil || job.BatchID != "" || isTerminalStatus(job.Status) || len(r.subs[jobID]) > 0 {
 		r.mu.Unlock()
 		return
 	}
@@ -804,9 +834,6 @@ func (r *Registry) expireJobIfIdle(jobID string) {
 	if isTerminalStatus(job.Status) {
 		r.mu.Unlock()
 		return
-	}
-	if job.Status == StatusQueued {
-		r.removeFromQueue(jobID)
 	}
 	r.setJobStatusLocked(job, StatusCanceled, time.Now())
 	job.Error = &JobError{Code: "client_inactive", Message: "client inactive"}
@@ -856,6 +883,8 @@ func (r *Registry) viewLocked(job *Job) JobView {
 	}
 	return JobView{
 		ID:                 job.ID,
+		BatchID:            job.BatchID,
+		ClientReference:    job.ClientReference,
 		Type:               job.Type,
 		Status:             job.Status,
 		Metadata:           copyMap(job.Metadata),
@@ -895,7 +924,18 @@ func (r *Registry) setJobStatusLocked(job *Job, status string, now time.Time) {
 	if status == StatusClaimed && job.ClaimedAt.IsZero() {
 		job.ClaimedAt = now
 	}
-	if !isTerminalStatus(prev) && isTerminalStatus(status) {
+	terminal := !isTerminalStatus(prev) && isTerminalStatus(status)
+	if terminal {
+		if prev == StatusQueued {
+			r.removeFromQueue(job.ID)
+		}
+		if status == StatusCanceled && r.transfer != nil {
+			for _, channels := range []map[string]*TransferInfo{job.Payloads, job.Results} {
+				for _, info := range channels {
+					r.transfer.CancelPending(info.ChannelID)
+				}
+			}
+		}
 		r.stats.recordTerminal(job, status, now)
 		stats := r.typeStats[job.Type]
 		if stats == nil && len(r.typeStats) < maxTrackedJobTypes && len(job.Type) <= 1024 {
@@ -923,6 +963,7 @@ func (r *Registry) setJobStatusLocked(job *Job, status string, now time.Time) {
 	}
 	job.Status = status
 	job.UpdatedAt = now
+	r.updateBatchJobLocked(job, terminal)
 }
 
 func (stats *jobStats) recordTerminal(job *Job, status string, now time.Time) {
@@ -1013,6 +1054,7 @@ func (r *Registry) StateSnapshot() StateView {
 	unrestrictedWorkers := 0
 
 	state := StateView{
+		Batches: r.batchStateLocked(),
 		Workers: make([]WorkerActivityView, 0, len(r.workers)),
 		Jobs:    make([]JobView, 0, minInt(len(r.jobs), maxStateJobs)),
 	}
@@ -1170,6 +1212,20 @@ func (r *Registry) StateHTML() string {
       <tbody><tr class="jobs-summary"></tr></tbody>
     </table>
   </div>
+  <h3 id="jobs-batches-title">Batches</h3>
+  <p class="muted jobs-batch-summary"></p>
+  <div class="table-scroll jobs-worker-scroll jobs-queue" tabindex="0" role="region" aria-labelledby="jobs-batches-title">
+    <table class="overview-table">
+      <thead><tr>
+        <th scope="col">Batch</th><th scope="col">Status</th><th scope="col">Progress</th>
+        <th scope="col" class="numeric">Pending</th><th scope="col" class="numeric">Admitted</th>
+        <th scope="col" class="numeric">Completed</th><th scope="col" class="numeric">Failed</th>
+        <th scope="col" class="numeric">Canceled</th>
+      </tr></thead>
+      <tbody class="jobs-batches"></tbody>
+    </table>
+    <p class="empty jobs-batches-empty" hidden>No batches retained.</p>
+  </div>
   <h3 id="jobs-worker-title">Workers</h3>
   <div class="table-scroll jobs-worker-scroll" tabindex="0" role="region" aria-labelledby="jobs-worker-title">
     <table class="overview-table">
@@ -1188,6 +1244,9 @@ func (r *Registry) StateHTML() string {
     const workers = root.querySelector('.jobs-workers');
     const types = root.querySelector('.jobs-types');
     const typesEmpty = root.querySelector('.jobs-types-empty');
+    const batches = root.querySelector('.jobs-batches');
+    const batchSummary = root.querySelector('.jobs-batch-summary');
+    const batchesEmpty = root.querySelector('.jobs-batches-empty');
     const empty = root.querySelector('.jobs-empty');
     const number = new Intl.NumberFormat();
     function duration(ms) {
@@ -1229,6 +1288,24 @@ func (r *Registry) StateHTML() string {
       }
       types.replaceChildren(typeRows);
       typesEmpty.hidden = types.children.length > 0;
+      const batchState = state.batches || {};
+      batchSummary.textContent = number.format(batchState.running || 0) + ' running · ' +
+        number.format(batchState.completed || 0) + ' finished · ' + number.format(batchState.canceled || 0) + ' canceled';
+      const batchRows = document.createDocumentFragment();
+      for (const batch of batchState.recent || []) {
+        const row = document.createElement('tr');
+        const label = cell(row, batch.batch_id, 'name', true);
+        label.title = new Date(batch.created_at).toLocaleString();
+        cell(row, batch.status[0].toUpperCase() + batch.status.slice(1));
+        const terminal = batch.completed + batch.failed + batch.canceled;
+        cell(row, number.format(terminal) + ' / ' + number.format(batch.total));
+        cell(row, number.format(batch.pending), 'numeric');
+        cell(row, number.format(batch.active) + ' / ' + number.format(batch.max_active_jobs), 'numeric');
+        for (const value of [batch.completed, batch.failed, batch.canceled]) cell(row, number.format(value), 'numeric');
+        batchRows.append(row);
+      }
+      batches.replaceChildren(batchRows);
+      batchesEmpty.hidden = batches.children.length > 0;
       const rows = document.createDocumentFragment();
       for (const worker of state.workers || []) {
         const row = document.createElement('tr');

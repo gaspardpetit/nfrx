@@ -71,26 +71,96 @@ public sealed class NfrxJobsClient
         resp.EnsureSuccessStatusCode();
     }
 
-    public async IAsyncEnumerable<(string Type, Dictionary<string, JsonElement> Data)> StreamEventsAsync(
-        string jobId,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    public IAsyncEnumerable<(string Type, Dictionary<string, JsonElement> Data)> StreamEventsAsync(
+        string jobId, CancellationToken cancellationToken)
+        => ReadEventsAsync($"/api/jobs/{jobId}/events", cancellationToken);
+
+    public IAsyncEnumerable<(string Type, Dictionary<string, JsonElement> Data)> StreamBatchEventsAsync(
+        string batchId, CancellationToken cancellationToken)
+        => ReadEventsAsync($"/api/jobs/batches/{batchId}/events", cancellationToken, TimeSpan.FromSeconds(25));
+
+    public async Task<string> CreateBatchAsync(IReadOnlyList<NfrxBatchJob> jobs, int maxActiveJobs,
+        Guid idempotencyKey, CancellationToken cancellationToken)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Get, _baseUrl + $"/api/jobs/{jobId}/events");
+        using var req = new HttpRequestMessage(HttpMethod.Post, _baseUrl + "/api/jobs/batches");
+        AddAuth(req);
+        req.Headers.Add("Idempotency-Key", idempotencyKey.ToString());
+        req.Content = new StringContent(JsonSerializer.Serialize(new { jobs, max_active_jobs = maxActiveJobs }),
+            Encoding.UTF8, "application/json");
+        using var response = await _http.SendAsync(req, cancellationToken).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
+        return document.RootElement.GetProperty("batch_id").GetString()
+            ?? throw new JsonException("Missing batch ID");
+    }
+
+    public async Task CancelBatchAsync(string batchId, CancellationToken cancellationToken)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, _baseUrl + $"/api/jobs/batches/{batchId}/cancel");
+        AddAuth(req);
+        using var response = await _http.SendAsync(req, cancellationToken).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+    }
+
+    public const string BatchTransferMediaType = "application/vnd.nfrx.batch-transfer.v1";
+
+    public async Task<HttpResponseMessage> ReadBatchOutputAsync(string batchId, Guid streamId, CancellationToken cancellationToken)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get,
+            _baseUrl + $"/api/jobs/batches/{batchId}/output?stream_id={streamId}");
+        AddAuth(req);
+        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(BatchTransferMediaType));
+        var response = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        if (response.IsSuccessStatusCode)
+        {
+            return response;
+        }
+        var status = response.StatusCode;
+        response.Dispose();
+        throw new HttpRequestException($"Batch output returned {(int)status}.", null, status);
+    }
+
+    public async Task WriteBatchInputAsync(string batchId, Guid streamId, HttpContent content, CancellationToken cancellationToken)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post,
+            _baseUrl + $"/api/jobs/batches/{batchId}/input?stream_id={streamId}");
+        AddAuth(req);
+        content.Headers.ContentType = new MediaTypeHeaderValue(BatchTransferMediaType);
+        req.Content = content;
+        using var response = await _http.SendAsync(req, cancellationToken).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+    }
+
+    private async IAsyncEnumerable<(string Type, Dictionary<string, JsonElement> Data)> ReadEventsAsync(
+        string path, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken,
+        TimeSpan? idleTimeout = null)
+    {
+        using var idle = idleTimeout.HasValue ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken) : null;
+        if (idleTimeout is { } connectTimeout)
+        {
+            idle!.CancelAfter(connectTimeout);
+        }
+        var readToken = idle?.Token ?? cancellationToken;
+        using var req = new HttpRequestMessage(HttpMethod.Get, _baseUrl + path);
         AddAuth(req);
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
-        using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+        using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, readToken)
             .ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
 
-        await using var stream = await resp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        await using var stream = await resp.Content.ReadAsStreamAsync(readToken).ConfigureAwait(false);
         using var reader = new StreamReader(stream);
 
         string? eventType = null;
         var dataLines = new List<string>();
 
-        while (!reader.EndOfStream && !cancellationToken.IsCancellationRequested)
+        while (!cancellationToken.IsCancellationRequested)
         {
-            var line = await reader.ReadLineAsync().ConfigureAwait(false);
+            if (idleTimeout is { } lineTimeout)
+            {
+                idle!.CancelAfter(lineTimeout);
+            }
+            var line = await reader.ReadLineAsync(readToken).ConfigureAwait(false);
             if (line == null)
             {
                 break;
@@ -182,23 +252,65 @@ public sealed class NfrxJobsRunner : IDisposable
     {
         var timeout = timeoutSeconds ?? TimeoutSeconds;
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeout));
+        var transferred = new HashSet<string>(StringComparer.Ordinal);
+        var initial = true;
         await foreach (var (type, data) in _jobs.StreamEventsAsync(session.JobId, cts.Token))
         {
-            if (type == "status" && onStatus != null)
+            if (type == "status")
             {
-                await onStatus(data);
+                if (onStatus != null)
+                {
+                    await onStatus(data);
+                }
+                if (IsTerminal(data))
+                {
+                    return;
+                }
+                if (initial)
+                {
+                    initial = false;
+                    // Fetch after subscribing, so channels opened during subscription are visible.
+                    var current = await _jobs.GetJobAsync(session.JobId);
+                    if (!IsTerminal(current))
+                    {
+                        await TransferExistingAsync("payload", "payloads");
+                        await TransferExistingAsync("result", "results");
+                    }
+
+                    async Task TransferExistingAsync(string kind, string field)
+                    {
+                        if (!current.TryGetValue(field, out var channels) || channels.ValueKind != JsonValueKind.Object)
+                        {
+                            return;
+                        }
+                        foreach (var entry in channels.EnumerateObject())
+                        {
+                            var channel = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(entry.Value)!;
+                            channel["key"] = JsonSerializer.SerializeToElement(entry.Name);
+                            await TransferAsync(kind, channel);
+                        }
+                    }
+                }
             }
-            if (type == "payload")
+            else if (type is "payload" or "result")
+            {
+                await TransferAsync(type, data);
+            }
+        }
+
+        async Task TransferAsync(string kind, Dictionary<string, JsonElement> data)
+        {
+            if (!transferred.Add(GetChannel(data)))
+            {
+                return;
+            }
+            if (kind == "payload")
             {
                 await HandlePayload(session, data);
             }
-            if (type == "result")
+            else
             {
                 await HandleResult(session, data);
-            }
-            if (type == "status" && IsTerminal(data))
-            {
-                return;
             }
         }
     }
@@ -566,6 +678,11 @@ public sealed class JobSession
         ResultConsumer = resultConsumer;
     }
 }
+
+public sealed record NfrxBatchJob(
+    [property: JsonPropertyName("client_reference")] string ClientReference,
+    [property: JsonPropertyName("type")] string Type,
+    [property: JsonPropertyName("metadata")] Dictionary<string, object> Metadata);
 
 public delegate Task<(byte[] Data, string? ContentType)?> PayloadProvider(string key, Dictionary<string, JsonElement> payload);
 public delegate Task ResultConsumer(string key, byte[] data, Dictionary<string, JsonElement> payload);
