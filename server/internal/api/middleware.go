@@ -70,7 +70,11 @@ func requestLogger(next http.Handler) http.Handler {
 				body, _ = io.ReadAll(r.Body)
 				r.Body = io.NopCloser(bytes.NewReader(body))
 			}
-			logx.Log.Debug().Str("method", r.Method).Str("url", r.URL.String()).Interface("headers", r.Header).Bytes("body", body).Msg("http request")
+			headers := r.Header.Clone()
+			for _, name := range []string{"Authorization", "Cookie", "X-User-Id", "X-User-Email", "X-User-Name", "X-Real-IP", "X-Forwarded-For", "Forwarded"} {
+				headers.Del(name)
+			}
+			logx.Log.Debug().Str("method", r.Method).Str("url", r.URL.String()).Interface("headers", headers).Bytes("body", body).Msg("http request")
 		}
 		next.ServeHTTP(lrw, r)
 		if lvl <= zerolog.DebugLevel {

@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/gaspardpetit/nfrx/core/logx"
+	"github.com/gaspardpetit/nfrx/sdk/base/activity"
 	"github.com/gaspardpetit/nfrx/server/internal/transfer"
 )
 
@@ -47,6 +48,7 @@ type Registry struct {
 }
 
 type Job struct {
+	activity           *activity.Request
 	ID                 string
 	Type               string
 	Status             string
@@ -251,6 +253,8 @@ func (r *Registry) HandleCreateJob(w http.ResponseWriter, req *http.Request) {
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
 	}
+	job.activity = activity.Start(req.Context(), activity.Record{ID: job.ID, Operation: job.Type})
+	job.activity.Set(activity.Queued, "")
 	r.mu.Lock()
 	r.jobs[job.ID] = job
 	r.queue = append(r.queue, job.ID)
@@ -648,9 +652,9 @@ func (r *Registry) claimNext(types []string, workerID, workerGroup string) (*Job
 			continue
 		}
 		r.queue = append(r.queue[:i], r.queue[i+1:]...)
-		r.setJobStatusLocked(job, StatusClaimed, time.Now())
 		job.ClaimedWorkerID = workerID
 		job.ClaimedWorkerGroup = workerGroup
+		r.setJobStatusLocked(job, StatusClaimed, time.Now())
 		r.publishLocked(job.ID, Event{Type: "status", Data: r.viewLocked(job)})
 		claimed := *job
 		return &claimed, nil
@@ -873,6 +877,21 @@ func (r *Registry) setJobStatusLocked(job *Job, status string, now time.Time) {
 	}
 	if !isTerminalStatus(prev) && isTerminalStatus(status) {
 		r.recordTerminalLocked(job, status, now)
+	}
+	switch status {
+	case StatusClaimed, StatusAwaitingPayload, StatusRunning, StatusAwaitingResult:
+		worker := job.ClaimedWorkerID
+		if worker == "" {
+			worker = job.ClaimedWorkerGroup
+		}
+		job.activity.Set(activity.Processing, worker)
+	case StatusCompleted, StatusFailed, StatusCanceled:
+		code := ""
+		if status == StatusFailed {
+			code = "job_failed"
+		}
+		job.activity.Finish(activity.Status(status), code)
+		job.activity = nil
 	}
 	job.Status = status
 	job.UpdatedAt = now

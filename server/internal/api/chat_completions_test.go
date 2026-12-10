@@ -12,6 +12,7 @@ import (
 	openai "github.com/gaspardpetit/nfrx/modules/llm/ext/openai"
 	ctrl "github.com/gaspardpetit/nfrx/sdk/api/control"
 	"github.com/gaspardpetit/nfrx/sdk/api/spi"
+	"github.com/gaspardpetit/nfrx/sdk/base/activity"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -215,5 +216,58 @@ func TestTargetedListModelsReturnsWorkerModels(t *testing.T) {
 	}
 	if strings.Contains(body, "m-beta") {
 		t.Fatalf("unexpected targeted model from beta in body %q", body)
+	}
+}
+
+func TestStreamingResponseActivityEndsWithStream(t *testing.T) {
+	wk := newTestWorker("worker", []string{"m"})
+	store := activity.NewStore()
+	h := store.Middleware(nil)(openai.ResponsesHandler(testReg{w: wk}, testSched{w: wk}, testMetrics{},
+		openai.Options{RequestTimeout: time.Second}, nil))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req := httptest.NewRequest(http.MethodPost, "/api/llm/v1/responses", strings.NewReader(`{"model":"m","stream":true,"service_tier":"priority"}`)).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/json")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+	}()
+
+	select {
+	case message := <-wk.send:
+		job := message.(ctrl.HTTPProxyRequestMessage)
+		ch := wk.jobs[job.RequestID]
+		ch <- ctrl.HTTPProxyResponseHeadersMessage{Status: http.StatusOK, Headers: map[string]string{"Content-Type": "text/event-stream"}}
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			view := store.Snapshot(100, 0)
+			if len(view.Ongoing) == 1 && view.Ongoing[0].Status == activity.Processing {
+				if view.Ongoing[0].Tier != "priority" || view.Ongoing[0].WorkerID != "worker" {
+					t.Fatalf("processing activity: %+v", view.Ongoing[0])
+				}
+				break
+			}
+			select {
+			case <-ticker.C:
+			case <-ctx.Done():
+				t.Fatal("stream never reached processing")
+			}
+		}
+		ch <- ctrl.HTTPProxyResponseChunkMessage{Data: []byte("data: {}\n\n")}
+		ch <- ctrl.HTTPProxyResponseEndMessage{Error: &ctrl.HTTPProxyError{Code: "backend_error", Message: "stream failed"}}
+	case <-ctx.Done():
+		t.Fatal("no request dispatched")
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("stream did not finish")
+	}
+	view := store.Snapshot(100, 0)
+	if len(view.Ongoing) != 0 || len(view.Finished) != 1 || view.Finished[0].Status != activity.Failed ||
+		view.Finished[0].ErrorCode != "upstream_error" {
+		t.Fatalf("finished activity after streaming failure: %+v", view)
 	}
 }

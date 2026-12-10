@@ -22,17 +22,20 @@ type ServerConfig struct {
 	// APIHTTPRoles are roles that, when present in X-User-Roles, grant API access
 	APIHTTPRoles []string `yaml:"api_http_roles"`
 	// ClientHTTPRoles are roles that, when present in X-User-Roles, grant client connect access
-	ClientHTTPRoles   []string `yaml:"client_http_roles"`
-	RequestTimeout    time.Duration
-	DrainTimeout      time.Duration
-	JobsSSECloseDelay time.Duration `yaml:"jobs_sse_close_delay"`
-	JobsClientTTL     time.Duration `yaml:"jobs_client_ttl"`
-	AllowedOrigins    []string
-	ConfigFile        string
-	LogLevel          string
-	RedisAddr         string
-	Plugins           []string                     `yaml:"plugins"`
-	PluginOptions     map[string]map[string]string `yaml:"plugin_options"`
+	ClientHTTPRoles        []string `yaml:"client_http_roles"`
+	ActivityAPIKey         string   `yaml:"activity_api_key"`
+	ActivityHTTPRoles      []string `yaml:"activity_http_roles"`
+	ActivityTrustedProxies []string `yaml:"activity_trusted_proxies"`
+	RequestTimeout         time.Duration
+	DrainTimeout           time.Duration
+	JobsSSECloseDelay      time.Duration `yaml:"jobs_sse_close_delay"`
+	JobsClientTTL          time.Duration `yaml:"jobs_client_ttl"`
+	AllowedOrigins         []string
+	ConfigFile             string
+	LogLevel               string
+	RedisAddr              string
+	Plugins                []string                     `yaml:"plugins"`
+	PluginOptions          map[string]map[string]string `yaml:"plugin_options"`
 }
 
 // SetDefaults initializes c with built-in defaults.
@@ -99,6 +102,15 @@ func (c *ServerConfig) ApplyEnv() {
 	}
 	if v := commoncfg.GetEnv("CLIENT_HTTP_ROLES", ""); v != "" {
 		c.ClientHTTPRoles = splitComma(v)
+	}
+	if v := commoncfg.GetEnv("ACTIVITY_API_KEY", ""); v != "" {
+		c.ActivityAPIKey = v
+	}
+	if v := commoncfg.GetEnv("ACTIVITY_HTTP_ROLES", ""); v != "" {
+		c.ActivityHTTPRoles = splitComma(v)
+	}
+	if v := commoncfg.GetEnv("ACTIVITY_TRUSTED_PROXIES", ""); v != "" {
+		c.ActivityTrustedProxies = splitComma(v)
 	}
 	if v := commoncfg.GetEnv("REDIS_ADDR", ""); v != "" {
 		c.RedisAddr = v

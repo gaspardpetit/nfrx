@@ -15,6 +15,17 @@ const (
 	tierFlex
 )
 
+func (t serviceTier) String() string {
+	switch t {
+	case tierPriority:
+		return "priority"
+	case tierFlex:
+		return "flex"
+	default:
+		return "default"
+	}
+}
+
 func parseServiceTier(raw json.RawMessage) (serviceTier, error) {
 	if len(raw) == 0 {
 		return tierDefault, nil

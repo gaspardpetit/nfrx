@@ -16,6 +16,7 @@ import (
 	"github.com/gaspardpetit/nfrx/core/logx"
 	ctrl "github.com/gaspardpetit/nfrx/sdk/api/control"
 	"github.com/gaspardpetit/nfrx/sdk/api/spi"
+	"github.com/gaspardpetit/nfrx/sdk/base/activity"
 	basemetrics "github.com/gaspardpetit/nfrx/sdk/base/metrics"
 )
 
@@ -69,6 +70,16 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 
 		reqID := uuid.NewString()
 		logID := chiMiddleware.GetReqID(r.Context())
+		tracked := activity.Start(r.Context(), activity.Record{
+			ID: reqID, Operation: spec.operationName, Model: meta.Model, Tier: tier.String(),
+		})
+		outcome, code := activity.Failed, "dispatch_failed"
+		defer func() {
+			if r.Context().Err() != nil && code == "dispatch_failed" {
+				outcome, code = activity.Canceled, ""
+			}
+			tracked.Finish(outcome, code)
+		}()
 
 		headers := map[string]string{}
 		headers["Content-Type"] = r.Header.Get("Content-Type")
@@ -148,6 +159,7 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 				}
 			}
 			worker = wk
+			tracked.Set(activity.Processing, wk.ID())
 			if useAffinity {
 				spec.affinity.remember(key, wk.ID(), time.Now())
 			}
@@ -195,6 +207,7 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 				_, _ = w.Write([]byte(`{"error":"worker_busy"}`))
 				return
 			} else {
+				tracked.Set(activity.Queued, "")
 				writeQueueStatus(pos)
 			}
 
@@ -281,6 +294,7 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 		for {
 			select {
 			case <-ctx.Done():
+				outcome, code = activity.Canceled, ""
 				cancelGeneration(worker, reqID)
 				return
 			case <-timeoutCh:
@@ -288,6 +302,7 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 				since := time.Since(hb)
 				if since > opts.RequestTimeout {
 					errMsg = "timeout"
+					code = "timeout"
 					cancelGeneration(worker, reqID)
 					if !headersSent {
 						w.Header().Set("Content-Type", "application/json")
@@ -310,6 +325,7 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 						}
 					}
 					errMsg = "closed"
+					code = "upstream_closed"
 					return
 				}
 				if idle != nil {
@@ -391,6 +407,11 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 						bodyBuf = append(bodyBuf, m.Data...)
 					}
 				case ctrl.HTTPProxyResponseEndMessage:
+					if m.Error == nil && upstreamStatus < http.StatusBadRequest {
+						outcome, code = activity.Completed, ""
+					} else {
+						code = "upstream_error"
+					}
 					if !meta.Stream {
 						in, out := extractUsageFromJSON(bodyBuf)
 						if in > 0 {

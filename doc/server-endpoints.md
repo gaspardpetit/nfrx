@@ -18,6 +18,7 @@ Endpoints are grouped by functional area.
 | `GET /state` | – | HTML status dashboard (requests an API token when needed). | API key |
 | `GET /api/state` | – | Server state snapshot (JSON envelope). | API key |
 | `GET /api/state/stream` | – | Server state stream (SSE of JSON envelope). | API key |
+| `GET /api/state/activity` | optional `finished_offset` | Current and recent generation requests and Jobs. Up to 100 per group per response. | Activity operator key or trusted proxy role |
 | `GET /api/state/view/{id}.html` | Path `{id}` | Returns plugin-provided HTML fragment for state view. | API key |
 
 JSON envelope shape:
@@ -33,7 +34,9 @@ JSON envelope shape:
 ```
 
 - Each plugin contributes its own state under its ID. The server does not enforce a schema for plugin state.
-- The dashboard opens with service totals and a searchable worker table. Service tabs load details from `/api/state/view/{id}.html` on demand. The raw state envelope is available from the expandable JSON view.
+- The dashboard opens on Workers, with service totals and a searchable worker table. Service tabs load `/api/state/view/{id}.html` on demand. Broker diagnostics are expandable. The raw envelope remains available from `/api/state`.
+- Client activity is opt-in through `ACTIVITY_API_KEY` or `ACTIVITY_HTTP_ROLES`. Use a distinct operator key. Operator roles and the overwritten `X-User-Id` and `X-Real-IP` headers are accepted only from peers in `ACTIVITY_TRUSTED_PROXIES`. With nginx on the same host and forwarding over IPv4 loopback, set `ACTIVITY_TRUSTED_PROXIES=127.0.0.1`.
+- Activity is kept locally in memory. The broker tracks up to 10,000 ongoing records and retains up to 10,000 finished records for at most 24 hours. It records status transitions for Chat Completions, Responses, and Jobs, and excludes payloads, response content, credentials, and cache keys. Newer ongoing requests appear first and finished requests are sorted by most recent finish. A broker restart clears the feed.
 
 Notes:
 - The jobs state includes current queue/running/transfer counts, recent worker claim activity, oldest queued/inflight job age, and since-boot aggregates such as completed/failed/canceled counts and average queue/service/end-to-end timing. Queue-wait averages include jobs that were canceled before claim so queued backlog is not underreported.
