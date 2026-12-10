@@ -30,11 +30,16 @@ dotnet run --project examples/dotnet/example-nfrx-ocr -- --pages 0,2 document.pd
 dotnet run --project examples/dotnet/example-nfrx-ocr -- page-1.png page-2.jpg
 ```
 
-Page indices start at zero. The sample also accepts PNG, JPEG, and WebP files.
+Page indices start at zero. With `--pages`, the sample copies the requested PDF
+pages locally using PDFsharp and uploads only the new PDF. The copies retain
+embedded text and vector content, and results carry the original page indices
+in the requested order. The client does not need an external PDF tool.
+
+The sample also accepts PNG, JPEG, and WebP files.
 Several images are submitted as ordered parts of one job. The worker accepts
 up to 1,000 PDF pages or images and a 50 MB payload (50,000,000 bytes),
-including multipart delimiters and headers. The full PDF must fit within
-those limits even when selecting individual pages.
+including multipart delimiters and headers. These limits apply to the PDF or
+image bundle actually uploaded.
 
 Both samples write JSON to standard output and job diagnostics to standard error.
 These two samples use standard Jobs transfers. The secure Jobs samples in the
