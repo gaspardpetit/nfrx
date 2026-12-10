@@ -94,120 +94,183 @@ func (p *Plugin) RegisterState(reg spi.StateRegistry) {
 	reg.Add(spi.StateElement{ID: p.ID(), Data: func() any { return p.mxreg.Snapshot() }, HTML: func() string {
 		return `
 <div class="llm-view">
-  <div class="llm-workers"></div>
+  <style>
+    .llm-toolbar { justify-content: flex-end; margin-bottom: .75rem; }
+    .llm-table-scroll { max-height: min(65vh, 44rem); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+    .llm-table thead th { position: sticky; top: 0; z-index: 1; border-top: 0; }
+    .llm-table .llm-worker-name { min-width: 10rem; }
+    .llm-table .llm-runtime { min-width: 10rem; max-width: 16rem; white-space: normal; overflow-wrap: anywhere; }
+    .llm-table .llm-links { display: flex; gap: .65rem; align-items: center; }
+    .llm-table .llm-links button { font-size: .82rem; padding: .25rem .45rem; }
+    .llm-table .llm-inline { display: block; line-height: 1.35; }
+  </style>
+  <div class="filters llm-toolbar">
+    <label>Search <input class="llm-search" type="search" placeholder="Worker or host"></label>
+    <label>Sort
+      <select class="llm-sort"><option value="name">Name</option><option value="load">Load</option><option value="failures">Failures</option><option value="completed">Completed</option></select>
+    </label>
+  </div>
+  <div class="table-scroll llm-table-scroll" tabindex="0" role="region" aria-label="Inference workers">
+    <table class="overview-table llm-table">
+      <thead><tr>
+        <th scope="col">Worker</th><th scope="col">Status</th>
+        <th scope="col" class="numeric">Slots</th><th scope="col" class="numeric">Queue</th>
+        <th scope="col" class="numeric">CPU</th><th scope="col" class="numeric">GPU</th><th scope="col" class="numeric">RAM</th>
+        <th scope="col" class="numeric">Completed</th><th scope="col" class="numeric">Failed</th>
+        <th scope="col" class="numeric">Avg. time</th><th scope="col" class="numeric">Tokens</th>
+        <th scope="col">Runtime</th><th scope="col">Endpoints</th>
+      </tr></thead>
+      <tbody class="llm-workers"></tbody>
+    </table>
+  </div>
+  <p class="empty llm-empty">No inference workers connected.</p>
   <script>(function(){
-    function statusColor(w){
-      var lastHb = w.last_heartbeat || w.LastHeartbeat;
-      var inflight = (w.inflight!=null? w.inflight : (w.Inflight||0));
-      if (w.last_error || w.LastError) return 'red';
-      if (lastHb && (Date.now() - new Date(lastHb).getTime() > 15000)) return 'orange';
-      if (inflight > 0) return 'gold';
-      return 'green';
+    const root = document.currentScript.closest('.llm-view');
+    const body = root.querySelector('.llm-workers');
+    const sort = root.querySelector('.llm-sort');
+    const search = root.querySelector('.llm-search');
+    const empty = root.querySelector('.llm-empty');
+    const rows = new Map();
+    const number = new Intl.NumberFormat();
+    let workers = [];
+
+    function count(value) {
+      return Number.isFinite(value) ? number.format(value) : '—';
     }
-    function sortWorkers(list, sortBy){
-      return list.slice().sort(function(a,b){
-        switch (sortBy){
-          case 'youngest': return new Date(b.connected_at) - new Date(a.connected_at);
-          case 'busyness': {
-            var ba = (a.inflight + a.queue_len) / (a.max_concurrency || 1);
-            var bb = (b.inflight + b.queue_len) / (b.max_concurrency || 1);
-            return bb - ba;
-          }
-          case 'name': return (a.name||'').localeCompare(b.name||'');
-          case 'completed': return (b.processed_total|0) - (a.processed_total|0);
-          case 'errors': return (b.failures_total|0) - (a.failures_total|0);
-          case 'oldest': default: return new Date(a.connected_at) - new Date(b.connected_at);
-        }
-      });
+
+    function percent(value) {
+      return Number.isFinite(value) ? Math.round(value) + '%' : '—';
     }
-    function render(state, container){
-      var host = container.querySelector('.llm-workers');
-      if (!host) return;
-      var workers = (state && state.workers) || [];
-      var sortSel = document.getElementById('sort');
-      var sortBy = sortSel ? sortSel.value : 'oldest';
-      var list = sortWorkers(workers, sortBy);
-      host.innerHTML='';
-      list.forEach(function(w){
-        var div=document.createElement('div');
-        div.className='worker';
-        var status=statusColor(w);
-        var rawStatus=(w.status || '').toLowerCase();
-        var inflight=(w.inflight||0);
-        var qlen=(w.queue_len||0);
-        var maxc=(w.max_concurrency||1);
-        var busy=Math.min(1, (inflight + qlen) / (maxc || 1));
-        var name=(w.name || w.id || 'worker');
-        var avg=(w.avg_processing_ms||0);
-        var avgText=(avg && avg.toFixed)? avg.toFixed(0) : avg;
-        var processed=(w.processed_total||0);
-        var hostInfo=(w.host_info || {});
-        var cpu=(typeof w.host_cpu_percent === 'number') ? w.host_cpu_percent.toFixed(1) : '';
-        var gpu=(typeof w.host_gpu_percent === 'number') ? w.host_gpu_percent.toFixed(1)+'%' : '—';
-        var ram=(typeof w.host_ram_used_percent === 'number') ? w.host_ram_used_percent.toFixed(1) : '';
-        var inputTokens=(w.input_tokens_total||0);
-        var outputTokens=(w.output_tokens_total||0);
-        var versionParts=['client: '+(hostInfo.worker_version || 'unknown')];
-        if (hostInfo.backend_version) {
-          versionParts.push((hostInfo.backend_family || 'backend')+': '+hostInfo.backend_version);
-        }
-        var versionText=versionParts.join(' / ');
-        var hostParts=[hostInfo.hostname, hostInfo.os_name, hostInfo.os_version].filter(Boolean);
-        var hostText=hostParts.length ? hostParts.join(' / ') : 'unknown';
-        var workerID=(w.id || '');
-        var workerBaseURL=new URL('/api/llm/id/'+encodeURIComponent(workerID)+'/v1', window.location.origin).toString();
-        var workerModelsURL=workerBaseURL+'/models';
-        var lastHb=(w.last_heartbeat || w.LastHeartbeat);
-        var stale=lastHb && (Date.now() - new Date(lastHb).getTime() > 15000);
-        var statusBadge='';
-        if (w.last_error || w.LastError) {
-          statusBadge='<span class="worker-status-badge error">error</span>';
-        } else if (stale || rawStatus === 'gone') {
-          statusBadge='<span class="worker-status-badge warn">stale</span>';
-        } else if (rawStatus === 'draining') {
-          statusBadge='<span class="worker-status-badge warn">draining</span>';
-        } else if (rawStatus === 'not_ready' || rawStatus === 'connected') {
-          statusBadge='<span class="worker-status-badge warn">'+rawStatus.replace('_', ' ')+'</span>';
-        } else if (inflight > 0 || qlen > 0 || rawStatus === 'working') {
-          statusBadge='<span class="worker-status-badge busy"><span class="worker-status-spinner"></span>busy</span>';
-        } else if (rawStatus === 'idle' || !rawStatus) {
-          statusBadge='<span class="worker-status-badge">idle</span>';
-        }
-        div.innerHTML=
-          '<div class="busy-bar"><div class="fill" style="height:'+Math.round(busy*100)+'%"></div></div>'+
-          '<div class="worker-head">'+
-            '<div class="worker-head-main">'+
-              '<div class="name"><span class="emoji">🦙</span><span class="status-dot" style="background:'+status+'"></span><span class="name-text">'+name+'</span>'+statusBadge+'</div>'+
-            '</div>'+
-            '<div class="worker-meta">'+
-              '<div class="worker-version">'+versionText+'</div>'+
-              '<div class="worker-hostline">'+hostText+'</div>'+
-            '</div>'+
-          '</div>'+
-          '<div class="worker-metrics">'+
-            '<div class="metric"><div class="metric-label">Host CPU</div><div class="metric-value">'+(cpu || '0.0')+'%</div></div>'+
-            '<div class="metric"><div class="metric-label">Host GPU</div><div class="metric-value">'+gpu+'</div></div>'+
-            '<div class="metric"><div class="metric-label">Host RAM</div><div class="metric-value">'+(ram || '0.0')+'%</div></div>'+
-            '<div class="metric"><div class="metric-label">Tokens In</div><div class="metric-value">'+inputTokens+'</div></div>'+
-            '<div class="metric"><div class="metric-label">Tokens Out</div><div class="metric-value">'+outputTokens+'</div></div>'+
-          '</div>'+
-          '<div class="worker-details">'+
-            '<div class="detail"><div class="detail-label">Inflight</div><div class="detail-value"><strong>'+inflight+'</strong> / '+maxc+'</div></div>'+
-            '<div class="detail"><div class="detail-label">Processed</div><div class="detail-value"><strong>'+processed+'</strong> total</div></div>'+
-            '<div class="detail"><div class="detail-label">Avg Processing</div><div class="detail-value"><strong>'+avgText+'</strong> ms</div></div>'+
-            '<div class="detail"><div class="detail-label">Embed Batch</div><div class="detail-value"><strong>'+(w.embedding_batch_size||0)+'</strong></div></div>'+
-          '</div>'+
-          '<div class="worker-links"><a href="#" class="copy-link" data-copy-text="'+workerBaseURL+'">'+workerID+' '+(window.copyIconSVG ? window.copyIconSVG() : '')+'</a><a href="'+workerModelsURL+'">models</a></div>';
-        host.appendChild(div);
-      });
-      if (window.NFRX && typeof window.NFRX.bindCopyLinks === 'function') {
-        window.NFRX.bindCopyLinks(host);
+
+    function status(w) {
+      const heartbeat = Date.parse(w.last_heartbeat);
+      const state = w.status;
+      if (w.last_error) return ['Error', 'error'];
+      if (state === 'gone' || (heartbeat && Date.now() - heartbeat > 15000)) return ['Stale', 'warn'];
+      if (state === 'draining') return ['Draining', 'warn'];
+      if (state === 'not_ready') return ['Not ready', 'warn'];
+      if (w.inflight > 0 || state === 'working') return ['Working', 'live'];
+      if (state === 'connected') return ['Connected', 'live'];
+      if (state === 'idle') return ['Idle', 'live'];
+      return ['Unknown', ''];
+    }
+
+    function addCell(row, className, heading) {
+      const cell = document.createElement(heading ? 'th' : 'td');
+      if (heading) cell.scope = 'row';
+      if (className) cell.className = className;
+      row.append(cell);
+      return cell;
+    }
+
+    function addLine(parent, className) {
+      const line = document.createElement('span');
+      line.className = 'llm-inline' + (className ? ' ' + className : '');
+      parent.append(line);
+      return line;
+    }
+
+    function newRow(id) {
+      const row = document.createElement('tr');
+      const worker = addCell(row, 'name llm-worker-name', true);
+      const name = addLine(worker);
+      const hostname = addLine(worker, 'muted');
+      const state = addLine(addCell(row), 'status');
+      const metrics = Array.from({length: 8}, () => addCell(row, 'numeric'));
+      const tokens = addCell(row, 'numeric');
+      const input = addLine(tokens);
+      const output = addLine(tokens, 'muted');
+      const runtime = addCell(row, 'llm-runtime');
+      const backend = addLine(runtime);
+      const client = addLine(runtime, 'muted');
+      const actions = addCell(row);
+      if (id) {
+        const links = document.createElement('div');
+        links.className = 'llm-links';
+        const url = '/api/llm/id/' + encodeURIComponent(id) + '/v1';
+        const copy = document.createElement('button');
+        copy.type = 'button';
+        copy.textContent = 'Copy URL';
+        copy.title = url;
+        copy.dataset.copyText = url;
+        const models = document.createElement('a');
+        models.href = url + '/models';
+        models.textContent = 'Models';
+        links.append(copy, models);
+        actions.append(links);
+        window.NFRX.bindCopyLinks?.(links);
+      } else {
+        actions.textContent = '—';
       }
+      return {row, worker, name, hostname, state, metrics, input, output, backend, client};
     }
-    if (!window.NFRX) window.NFRX = { _renderers:{}, registerRenderer:function(id,fn){ this._renderers[id]=fn; } };
-    var section = (document.currentScript && document.currentScript.closest('section')) || null;
-    var id = (section && section.dataset && section.dataset.pluginId) || 'llm';
-    window.NFRX.registerRenderer(id, function(state, container, envelope){ render(state, container); });
+
+    function updateRow(ref, w) {
+      const host = w.host_info || {};
+      const name = w.name || w.id || 'Unnamed worker';
+      ref.name.textContent = name;
+      ref.hostname.textContent = host.hostname && host.hostname !== name ? host.hostname : '';
+      ref.hostname.hidden = !ref.hostname.textContent;
+      ref.worker.title = [w.id, host.os_name, host.os_version].filter(Boolean).join(' · ');
+      const [label, tone] = status(w);
+      ref.state.textContent = label;
+      ref.state.dataset.tone = tone;
+      ref.state.title = w.last_error || (w.last_heartbeat ? 'Last seen ' + new Date(w.last_heartbeat).toLocaleString() : '');
+      const slots = count(w.inflight ?? 0) + ' / ' + count(w.max_concurrency);
+      const values = [slots, count(w.queue_len), percent(w.host_cpu_percent), percent(w.host_gpu_percent),
+        percent(w.host_ram_used_percent), count(w.processed_total), count(w.failures_total),
+        w.processed_total > 0 && Number.isFinite(w.avg_processing_ms) ? count(Math.round(w.avg_processing_ms)) + ' ms' : '—'];
+      ref.metrics.forEach((cell, i) => { cell.textContent = values[i]; });
+      ref.metrics[6].classList.toggle('problem', w.failures_total > 0);
+      ref.input.textContent = count(w.input_tokens_total) + ' in';
+      ref.output.textContent = count(w.output_tokens_total) + ' out';
+      ref.backend.textContent = [host.backend_family, host.backend_version].filter(Boolean).join(' ') || '—';
+      ref.client.textContent = [
+        (host.worker_version || w.version) ? 'Client ' + (host.worker_version || w.version) : '',
+        w.embedding_batch_size > 0 ? 'Batch ' + w.embedding_batch_size : '',
+      ].filter(Boolean).join(' · ');
+      ref.client.hidden = !ref.client.textContent;
+    }
+
+    function metric(w) {
+      if (sort.value === 'load') return ((w.inflight || 0) + (w.queue_len || 0)) / (w.max_concurrency || 1);
+      if (sort.value === 'failures') return w.failures_total || 0;
+      if (sort.value === 'completed') return w.processed_total || 0;
+      return 0;
+    }
+
+    function render() {
+      const needle = search.value.trim().toLowerCase();
+      const list = workers.filter(w => !needle || [w.name, w.id, w.host_info?.hostname]
+        .some(value => value && value.toLowerCase().includes(needle)));
+      list.sort((a, b) => metric(b) - metric(a) ||
+        (a.name || a.id || '').localeCompare(b.name || b.id || ''));
+      const visible = new Set();
+      list.forEach((w, index) => {
+        const key = w.id || w;
+        visible.add(key);
+        if (!rows.has(key)) rows.set(key, newRow(w.id));
+        const ref = rows.get(key);
+        updateRow(ref, w);
+        const next = body.children[index];
+        if (next !== ref.row) body.insertBefore(ref.row, next || null);
+      });
+      for (const [key, ref] of rows) {
+        if (visible.has(key)) continue;
+        ref.row.remove();
+        rows.delete(key);
+      }
+      empty.hidden = list.length > 0;
+      empty.textContent = workers.length ? 'No inference workers match your search.' : 'No inference workers connected.';
+    }
+
+    search.addEventListener('input', render);
+    sort.addEventListener('change', render);
+    const section = root.closest('[data-plugin-id]');
+    window.NFRX.registerRenderer(section?.dataset.pluginId || 'llm', state => {
+      workers = state.workers || [];
+      render();
+    });
   })();</script>
 </div>`
 	}})
