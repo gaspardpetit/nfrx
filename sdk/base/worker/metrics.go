@@ -66,9 +66,17 @@ type WorkersSummary struct {
 	Gone      int `json:"gone"`
 }
 type ModelCount struct {
-	Name    string `json:"name"`
-	Workers int    `json:"workers"`
+	Name              string `json:"name"`
+	Workers           int    `json:"workers"`
+	AvailableSlots    int    `json:"available_slots"`
+	UsedSlots         int    `json:"used_slots"`
+	CompletedTotal    uint64 `json:"completed_total"`
+	FailedTotal       uint64 `json:"failed_total"`
+	InputTokensTotal  uint64 `json:"input_tokens_total"`
+	OutputTokensTotal uint64 `json:"output_tokens_total"`
 }
+
+const maxTrackedModels = 4096
 
 type StateResponse struct {
 	Server         ServerSnapshot   `json:"server"`
@@ -95,6 +103,7 @@ type MetricsRegistry struct {
 	schedulerQueueLen                   int
 	schedulerQueueCapacity              int
 	workers                             map[string]*workerMetrics
+	models                              map[string]ModelCount
 	// state string is provided by the extension if desired
 	stateFunc func() string
 }
@@ -117,7 +126,7 @@ type workerMetrics struct {
 }
 
 func NewMetricsRegistry(serverVersion, serverSHA, serverDate string, stateFn func() string) *MetricsRegistry {
-	return &MetricsRegistry{serverStart: time.Now(), serverVer: serverVersion, serverSHA: serverSHA, serverDate: serverDate, workers: make(map[string]*workerMetrics), stateFunc: stateFn}
+	return &MetricsRegistry{serverStart: time.Now(), serverVer: serverVersion, serverSHA: serverSHA, serverDate: serverDate, workers: make(map[string]*workerMetrics), models: make(map[string]ModelCount), stateFunc: stateFn}
 }
 
 func (m *MetricsRegistry) UpsertWorker(id, name, version, buildSHA, buildDate string, maxConcurrency, embeddingBatchSize int, models []string) {
@@ -205,6 +214,16 @@ func (m *MetricsRegistry) RecordJobEnd(id, model string, duration time.Duration,
 			w.lastError = errMsg
 		}
 	}
+	if totals, tracked := m.models[model]; tracked || (len(m.models) < maxTrackedModels && model != "" && len(model) <= 1024) {
+		totals.InputTokensTotal += tokensIn
+		totals.OutputTokensTotal += tokensOut
+		if success {
+			totals.CompletedTotal++
+		} else {
+			totals.FailedTotal++
+		}
+		m.models[model] = totals
+	}
 	if m.jobsInflight > 0 {
 		m.jobsInflight--
 	}
@@ -252,6 +271,10 @@ func (m *MetricsRegistry) AddWorkerTokens(id, kind string, n uint64) {
 }
 
 func (m *MetricsRegistry) Snapshot() StateResponse {
+	return m.SnapshotWithModels(nil)
+}
+
+func (m *MetricsRegistry) SnapshotWithModels(capacity map[string]ModelCount) StateResponse {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	resp := StateResponse{Models: []ModelCount{}, Workers: []WorkerSnapshot{}}
@@ -310,7 +333,15 @@ func (m *MetricsRegistry) Snapshot() StateResponse {
 		}
 		resp.Workers = append(resp.Workers, snapshot)
 	}
-	// Leave Models empty in generic base; extensions can expose their own catalogs
+	for name, slots := range capacity {
+		model := m.models[name]
+		model.Name = name
+		model.Workers = slots.Workers
+		model.AvailableSlots = slots.AvailableSlots
+		model.UsedSlots = slots.UsedSlots
+		resp.Models = append(resp.Models, model)
+	}
+	sort.Slice(resp.Models, func(i, j int) bool { return resp.Models[i].Name < resp.Models[j].Name })
 	return resp
 }
 

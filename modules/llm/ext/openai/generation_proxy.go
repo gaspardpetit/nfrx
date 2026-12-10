@@ -16,6 +16,7 @@ import (
 	"github.com/gaspardpetit/nfrx/core/logx"
 	ctrl "github.com/gaspardpetit/nfrx/sdk/api/control"
 	"github.com/gaspardpetit/nfrx/sdk/api/spi"
+	"github.com/gaspardpetit/nfrx/sdk/base/activity"
 	basemetrics "github.com/gaspardpetit/nfrx/sdk/base/metrics"
 )
 
@@ -69,6 +70,17 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 
 		reqID := uuid.NewString()
 		logID := chiMiddleware.GetReqID(r.Context())
+		tracked := activity.Start(r.Context(), activity.Record{
+			ID: reqID, Service: "llm", Operation: spec.operationName, Model: meta.Model, Tier: tier.String(),
+		})
+		var tokensIn, tokensOut uint64
+		outcome, code := activity.Failed, "dispatch_failed"
+		defer func() {
+			if r.Context().Err() != nil && code == "dispatch_failed" {
+				outcome, code = activity.Canceled, ""
+			}
+			tracked.FinishWithUsage(outcome, code, tokensIn, tokensOut)
+		}()
 
 		headers := map[string]string{}
 		headers["Content-Type"] = r.Header.Get("Content-Type")
@@ -93,9 +105,7 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 		start := time.Now()
 		headersSent := false
 		bytesSent := false
-		success := false
 		var errMsg string
-		var tokensIn, tokensOut uint64
 		var sseBuf string
 		var bodyBuf []byte
 		var upstreamStatus int
@@ -148,6 +158,7 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 				}
 			}
 			worker = wk
+			tracked.Set(activity.Processing, wk.ID())
 			if useAffinity {
 				spec.affinity.remember(key, wk.ID(), time.Now())
 			}
@@ -195,6 +206,7 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 				_, _ = w.Write([]byte(`{"error":"worker_busy"}`))
 				return
 			} else {
+				tracked.Set(activity.Queued, "")
 				writeQueueStatus(pos)
 			}
 
@@ -247,6 +259,10 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 			if worker != nil {
 				worker.RemoveJob(reqID)
 				dur := time.Since(start)
+				success := outcome == activity.Completed
+				if !success && errMsg == "" {
+					errMsg = code
+				}
 				metrics.RecordJobEnd(worker.ID(), meta.Model, dur, tokensIn, tokensOut, 0, success, errMsg)
 				metrics.SetWorkerStatus(worker.ID(), spi.StatusIdle)
 				basemetrics.RecordComplete("llm", "worker", spec.operationName, meta.Model, func() string {
@@ -281,6 +297,7 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 		for {
 			select {
 			case <-ctx.Done():
+				outcome, code = activity.Canceled, ""
 				cancelGeneration(worker, reqID)
 				return
 			case <-timeoutCh:
@@ -288,6 +305,7 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 				since := time.Since(hb)
 				if since > opts.RequestTimeout {
 					errMsg = "timeout"
+					code = "timeout"
 					cancelGeneration(worker, reqID)
 					if !headersSent {
 						w.Header().Set("Content-Type", "application/json")
@@ -310,6 +328,7 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 						}
 					}
 					errMsg = "closed"
+					code = "upstream_closed"
 					return
 				}
 				if idle != nil {
@@ -391,6 +410,11 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 						bodyBuf = append(bodyBuf, m.Data...)
 					}
 				case ctrl.HTTPProxyResponseEndMessage:
+					if m.Error == nil && upstreamStatus < http.StatusBadRequest {
+						outcome, code = activity.Completed, ""
+					} else {
+						code = "upstream_error"
+					}
 					if !meta.Stream {
 						in, out := extractUsageFromJSON(bodyBuf)
 						if in > 0 {
@@ -410,8 +434,6 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 						}
 						errMsg = m.Error.Message
 						logx.Log.Error().Str("request_id", logID).Str("worker_id", worker.ID()).Str("worker_name", worker.Name()).Str("model", meta.Model).Str("error_code", m.Error.Code).Str("error", m.Error.Message).Str("path", spec.endpointPath).Msg("upstream error")
-					} else {
-						success = true
 					}
 					if upstreamStatus >= http.StatusBadRequest && errorBytes > 0 {
 						lvl := logx.Log.Warn()

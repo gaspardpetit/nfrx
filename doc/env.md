@@ -25,6 +25,9 @@ The server optionally reads settings from a YAML config file. Defaults:
 | `CLIENT_KEY` | — | shared key clients must present when registering | unset | `--client-key` |
 | `API_HTTP_ROLES` | `api_http_roles` | comma separated roles that grant API access via `X-User-Roles` | unset | `--api-http-roles` |
 | `CLIENT_HTTP_ROLES` | `client_http_roles` | comma separated roles that grant client connect via `X-User-Roles` | unset | `--client-http-roles` |
+| `ACTIVITY_API_KEY` | `activity_api_key` | separate bearer key for client activity operators | unset | – |
+| `ACTIVITY_HTTP_ROLES` | `activity_http_roles` | comma-separated operator roles accepted from trusted proxies | unset | – |
+| `ACTIVITY_TRUSTED_PROXIES` | `activity_trusted_proxies` | comma-separated peer IPs or CIDRs allowed to supply activity identity and operator role headers | unset | – |
 | `REQUEST_TIMEOUT` | — | seconds without worker or MCP activity before timing out a request | `120` | `--request-timeout` |
 | `DRAIN_TIMEOUT` | — | time to wait for in-flight requests on shutdown | `5m` | `--drain-timeout` |
 | `JOBS_SSE_CLOSE_DELAY` | `jobs_sse_close_delay` | delay before closing job SSE after terminal status | `5s` | `--jobs-sse-close-delay` |

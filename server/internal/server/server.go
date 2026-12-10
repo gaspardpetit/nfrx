@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/gaspardpetit/nfrx/api/generated"
+	"github.com/gaspardpetit/nfrx/sdk/base/activity"
 	baseauth "github.com/gaspardpetit/nfrx/sdk/base/auth"
 	"github.com/gaspardpetit/nfrx/sdk/base/inflight"
 	"github.com/gaspardpetit/nfrx/server/internal/adapters"
@@ -37,6 +38,14 @@ func New(cfg config.ServerConfig, stateReg *serverstate.Registry, plugins []plug
 		r.Use(m)
 	}
 
+	var requests *activity.Store
+	var proxies activity.Proxies
+	if cfg.ActivityAPIKey != "" || len(cfg.ActivityHTTPRoles) > 0 {
+		requests = activity.NewStore()
+		proxies = activityProxies(cfg.ActivityTrustedProxies)
+		r.Use(requests.Middleware(proxies))
+	}
+
 	if stateReg == nil {
 		stateReg = serverstate.NewRegistry()
 	}
@@ -45,6 +54,7 @@ func New(cfg config.ServerConfig, stateReg *serverstate.Registry, plugins []plug
 		Data: func() interface{} {
 			return map[string]any{
 				"drainable_inflight": inflight.DrainableCount(),
+				"draining":           serverstate.IsDraining(),
 			}
 		},
 		HTML: func() string {
@@ -133,6 +143,9 @@ func New(cfg config.ServerConfig, stateReg *serverstate.Registry, plugins []plug
 				jobReg.RegisterWorkerRoutes(wr)
 			})
 		})
+		if requests != nil {
+			ar.Get("/state/activity", activityHandler(requests, cfg.ActivityAPIKey, cfg.ActivityHTTPRoles, proxies))
+		}
 		ar.Group(func(g chi.Router) {
 			if cfg.APIKey != "" || len(cfg.APIHTTPRoles) > 0 {
 				g.Use(api.APIAuthMiddleware(cfg.APIKey, cfg.APIHTTPRoles))

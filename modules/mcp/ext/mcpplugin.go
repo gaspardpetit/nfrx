@@ -71,38 +71,75 @@ func (p *Plugin) RegisterMetrics(reg spi.MetricsRegistry) {}
 
 // RegisterState registers MCP state elements.
 func (p *Plugin) RegisterState(reg spi.StateRegistry) {
-	reg.Add(spi.StateElement{ID: p.ID(), Data: func() any { return adapters.TunnelStateToMCP(p.reg.Snapshot()) }, HTML: func() string {
+	reg.Add(spi.StateElement{ID: p.ID(), Data: func() any {
+		snapshot := p.reg.Snapshot()
+		return struct {
+			spi.MCPState
+			Operations []tunnel.OperationSnapshot `json:"operations"`
+		}{MCPState: adapters.TunnelStateToMCP(snapshot), Operations: snapshot.Operations}
+	}, HTML: func() string {
 		return `
 <div class="mcp-view">
-  <div class="mcp-clients"></div>
-  <div class="mcp-sessions"></div>
+  <style>
+    .mcp-view .table-scroll { max-height: min(55vh, 36rem); }
+    .mcp-view thead th { position: sticky; top: 0; z-index: 1; }
+  </style>
+  <h3 id="mcp-operations-title">Operations</h3>
+  <p class="muted">Totals count finished calls since broker startup. A returned JSON-RPC error counts as a relayed response.</p>
+  <div class="table-scroll" tabindex="0" role="region" aria-labelledby="mcp-operations-title">
+    <table class="overview-table">
+      <thead><tr><th scope="col">Method</th><th scope="col" class="numeric">In flight</th>
+        <th scope="col" class="numeric">Total finished</th><th scope="col" class="numeric">Relayed</th>
+        <th scope="col" class="numeric">Relay failures</th><th scope="col" class="numeric">Canceled</th></tr></thead>
+      <tbody class="mcp-operations"></tbody>
+    </table>
+  </div>
+  <p class="empty mcp-operations-empty" hidden>No MCP operations recorded.</p>
+  <h3 id="mcp-workers-title">Workers</h3>
+  <div class="table-scroll" tabindex="0" role="region" aria-labelledby="mcp-workers-title">
+    <table class="overview-table">
+      <thead><tr><th scope="col">Worker</th><th scope="col">Status</th>
+        <th scope="col" class="numeric">In flight</th><th scope="col">Active operations</th></tr></thead>
+      <tbody class="mcp-workers"></tbody>
+    </table>
+  </div>
+  <p class="empty mcp-workers-empty" hidden>No MCP workers connected.</p>
   <script>(function(){
-    function render(state, container){
-      var clientsHost = container.querySelector('.mcp-clients');
-      var sessionsHost = container.querySelector('.mcp-sessions');
-      if (!clientsHost || !sessionsHost) return;
-      var clients = (state && state.clients) || [];
-      var sessions = (state && state.sessions) || [];
-      clientsHost.innerHTML = '';
-      clients.forEach(function(c){
-        var funcs = Object.entries(c.functions||{}).map(function(kv){ return kv[0]+':'+kv[1]; }).join(', ');
-        var div = document.createElement('div');
-        var name = c.name ? (' '+c.name) : '';
-        div.textContent = c.id+name+' ('+c.status+') '+funcs;
-        clientsHost.appendChild(div);
-      });
-      sessionsHost.innerHTML = '';
-      sessions.forEach(function(s){
-        var div = document.createElement('div');
-        var dur = Math.round((s.duration_ms||0)/1000);
-        div.textContent = s.id+' '+s.client_id+' '+s.method+' '+dur+'s';
-        sessionsHost.appendChild(div);
-      });
+    const root = document.currentScript.closest('.mcp-view');
+    const number = new Intl.NumberFormat();
+    function fillTable(key, rows) {
+      const fragment = document.createDocumentFragment();
+      for (const [label, ...values] of rows) {
+        const row = document.createElement('tr');
+        const heading = document.createElement('th');
+        heading.scope = 'row';
+        heading.className = 'name';
+        heading.textContent = label;
+        row.append(heading);
+        for (const value of values) {
+          const cell = document.createElement('td');
+          const numeric = typeof value === 'number';
+          if (numeric) cell.className = 'numeric';
+          cell.textContent = numeric ? number.format(value) : value;
+          row.append(cell);
+        }
+        fragment.append(row);
+      }
+      root.querySelector('.mcp-' + key).replaceChildren(fragment);
+      root.querySelector('.mcp-' + key + '-empty').hidden = rows.length > 0;
     }
-    if (!window.NFRX) window.NFRX = { _renderers:{}, registerRenderer:function(id,fn){ this._renderers[id]=fn; } };
-    var section = (document.currentScript && document.currentScript.closest('section')) || null;
-    var id = (section && section.dataset && section.dataset.pluginId) || 'mcp';
-    window.NFRX.registerRenderer(id, function(state, container){ render(state, container); });
+
+    window.NFRX.registerRenderer('mcp', state => {
+      fillTable('workers', (state.clients || []).map(worker => [
+        worker.name && worker.name !== worker.id ? worker.name + ' · ' + worker.id : worker.id,
+        worker.inflight > 0 ? 'Active' : 'Idle', worker.inflight || 0,
+        Object.entries(worker.functions || {}).filter(([, count]) => count > 0)
+          .map(([method, count]) => method + ' (' + number.format(count) + ')').join(', ') || '—',
+      ]));
+      fillTable('operations', (state.operations || []).map(op => [
+        op.method, op.inflight, op.calls, op.completed, op.failed, op.canceled,
+      ]));
+    });
   })();</script>
 </div>`
 	}})

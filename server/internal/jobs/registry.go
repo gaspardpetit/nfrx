@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/gaspardpetit/nfrx/core/logx"
+	"github.com/gaspardpetit/nfrx/sdk/base/activity"
 	"github.com/gaspardpetit/nfrx/server/internal/transfer"
 )
 
@@ -30,6 +31,7 @@ const (
 	workerActiveWindow = time.Minute
 	workerRetention    = 10 * time.Minute
 	maxStateJobs       = 12
+	maxTrackedJobTypes = 4096
 )
 
 type Registry struct {
@@ -44,9 +46,11 @@ type Registry struct {
 	clientTimers  map[string]*time.Timer
 	workers       map[string]*WorkerActivity
 	stats         jobStats
+	typeStats     map[string]*jobStats
 }
 
 type Job struct {
+	activity           *activity.Request
 	ID                 string
 	Type               string
 	Status             string
@@ -191,7 +195,22 @@ type JobsSummary struct {
 	LastCanceledAt        string `json:"last_canceled_at,omitempty"`
 }
 
+type JobTypeSummary struct {
+	Type              string `json:"type"`
+	ActiveWorkers     int    `json:"active_workers"`
+	QueuedJobs        int    `json:"queued_jobs"`
+	ClaimedJobs       int    `json:"claimed_jobs"`
+	RunningJobs       int    `json:"running_jobs"`
+	AwaitingTransfers int    `json:"awaiting_transfers"`
+	CompletedJobs     uint64 `json:"completed_jobs"`
+	FailedJobs        uint64 `json:"failed_jobs"`
+	CanceledJobs      uint64 `json:"canceled_jobs"`
+	AvgQueueWaitMS    int64  `json:"avg_queue_wait_ms"`
+	AvgEndToEndMS     int64  `json:"avg_end_to_end_ms"`
+}
+
 type StateView struct {
+	Types   []JobTypeSummary     `json:"types"`
 	Summary JobsSummary          `json:"summary"`
 	Workers []WorkerActivityView `json:"workers"`
 	Jobs    []JobView            `json:"jobs"`
@@ -208,6 +227,7 @@ func NewRegistry(tr *transfer.Registry, sseCloseDelay time.Duration, clientTTL t
 		clientTTL:     clientTTL,
 		clientTimers:  make(map[string]*time.Timer),
 		workers:       make(map[string]*WorkerActivity),
+		typeStats:     make(map[string]*jobStats),
 	}
 }
 
@@ -251,6 +271,10 @@ func (r *Registry) HandleCreateJob(w http.ResponseWriter, req *http.Request) {
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
 	}
+	job.activity = activity.Start(req.Context(), activity.Record{
+		ID: job.ID, Service: "jobs", Operation: job.Type, TargetWorker: job.WorkerID, TargetGroup: job.WorkerGroup,
+	})
+	job.activity.Set(activity.Queued, "")
 	r.mu.Lock()
 	r.jobs[job.ID] = job
 	r.queue = append(r.queue, job.ID)
@@ -648,9 +672,9 @@ func (r *Registry) claimNext(types []string, workerID, workerGroup string) (*Job
 			continue
 		}
 		r.queue = append(r.queue[:i], r.queue[i+1:]...)
-		r.setJobStatusLocked(job, StatusClaimed, time.Now())
 		job.ClaimedWorkerID = workerID
 		job.ClaimedWorkerGroup = workerGroup
+		r.setJobStatusLocked(job, StatusClaimed, time.Now())
 		r.publishLocked(job.ID, Event{Type: "status", Data: r.viewLocked(job)})
 		claimed := *job
 		return &claimed, nil
@@ -872,41 +896,61 @@ func (r *Registry) setJobStatusLocked(job *Job, status string, now time.Time) {
 		job.ClaimedAt = now
 	}
 	if !isTerminalStatus(prev) && isTerminalStatus(status) {
-		r.recordTerminalLocked(job, status, now)
+		r.stats.recordTerminal(job, status, now)
+		stats := r.typeStats[job.Type]
+		if stats == nil && len(r.typeStats) < maxTrackedJobTypes && len(job.Type) <= 1024 {
+			stats = &jobStats{}
+			r.typeStats[job.Type] = stats
+		}
+		if stats != nil {
+			stats.recordTerminal(job, status, now)
+		}
+	}
+	switch status {
+	case StatusClaimed, StatusAwaitingPayload, StatusRunning, StatusAwaitingResult:
+		worker := job.ClaimedWorkerID
+		if worker == "" {
+			worker = job.ClaimedWorkerGroup
+		}
+		job.activity.Set(activity.Processing, worker)
+	case StatusCompleted, StatusFailed, StatusCanceled:
+		code := ""
+		if status == StatusFailed {
+			code = "job_failed"
+		}
+		job.activity.Finish(activity.Status(status), code)
+		job.activity = nil
 	}
 	job.Status = status
 	job.UpdatedAt = now
 }
 
-func (r *Registry) recordTerminalLocked(job *Job, status string, now time.Time) {
-	if job == nil {
-		return
-	}
+func (stats *jobStats) recordTerminal(job *Job, status string, now time.Time) {
 	switch status {
 	case StatusCompleted:
-		r.stats.CompletedJobs++
-		r.stats.LastCompletedAt = now
+		stats.CompletedJobs++
+		stats.LastCompletedAt = now
 	case StatusFailed:
-		r.stats.FailedJobs++
-		r.stats.LastFailedAt = now
+		stats.FailedJobs++
+		stats.LastFailedAt = now
 	case StatusCanceled:
-		r.stats.CanceledJobs++
-		r.stats.LastCanceledAt = now
+		stats.CanceledJobs++
+		stats.LastCanceledAt = now
 	default:
 		return
 	}
 	if !job.CreatedAt.IsZero() && !now.Before(job.CreatedAt) {
-		r.stats.EndToEndTotal += now.Sub(job.CreatedAt)
-		r.stats.EndToEndSamples++
+		stats.EndToEndTotal += now.Sub(job.CreatedAt)
+		stats.EndToEndSamples++
 	}
 	if !job.ClaimedAt.IsZero() && !now.Before(job.ClaimedAt) {
-		r.stats.QueueWaitTotal += job.ClaimedAt.Sub(job.CreatedAt)
-		r.stats.QueueWaitSamples++
-		r.stats.ServiceTotal += now.Sub(job.ClaimedAt)
-		r.stats.ServiceSamples++
+		stats.QueueWaitTotal += job.ClaimedAt.Sub(job.CreatedAt)
+		stats.QueueWaitSamples++
+		stats.ServiceTotal += now.Sub(job.ClaimedAt)
+		stats.ServiceSamples++
 	} else if status == StatusCanceled && !job.CreatedAt.IsZero() && !now.Before(job.CreatedAt) {
-		r.stats.QueueWaitTotal += now.Sub(job.CreatedAt)
-		r.stats.QueueWaitSamples++
+		stats.QueueWaitTotal += now.Sub(job.CreatedAt)
+		stats.QueueWaitSamples++
 	}
 }
 
@@ -951,6 +995,23 @@ func (r *Registry) StateSnapshot() StateView {
 	now := time.Now()
 	r.pruneWorkersLocked(now)
 
+	types := make(map[string]*JobTypeSummary)
+	getType := func(name string) *JobTypeSummary {
+		if types[name] == nil {
+			types[name] = &JobTypeSummary{Type: name}
+		}
+		return types[name]
+	}
+	for name, stats := range r.typeStats {
+		row := getType(name)
+		row.CompletedJobs = stats.CompletedJobs
+		row.FailedJobs = stats.FailedJobs
+		row.CanceledJobs = stats.CanceledJobs
+		row.AvgQueueWaitMS = averageDurationMS(stats.QueueWaitTotal, stats.QueueWaitSamples)
+		row.AvgEndToEndMS = averageDurationMS(stats.EndToEndTotal, stats.EndToEndSamples)
+	}
+	unrestrictedWorkers := 0
+
 	state := StateView{
 		Workers: make([]WorkerActivityView, 0, len(r.workers)),
 		Jobs:    make([]JobView, 0, minInt(len(r.jobs), maxStateJobs)),
@@ -977,6 +1038,16 @@ func (r *Registry) StateSnapshot() StateView {
 		active := now.Sub(w.LastSeenAt) <= workerActiveWindow
 		if active {
 			state.Summary.ActiveWorkers++
+			if len(w.Types) == 0 {
+				unrestrictedWorkers++
+			}
+			seen := make(map[string]bool, len(w.Types))
+			for _, name := range w.Types {
+				if !seen[name] {
+					getType(name).ActiveWorkers++
+					seen[name] = true
+				}
+			}
 		}
 		state.Summary.RecentWorkers++
 		if w.StreamCount > 0 {
@@ -1012,24 +1083,29 @@ func (r *Registry) StateSnapshot() StateView {
 			continue
 		}
 		state.Summary.TotalJobs++
+		row := getType(job.Type)
 		switch job.Status {
 		case StatusQueued:
 			state.Summary.QueuedJobs++
+			row.QueuedJobs++
 			if age := ageSeconds(now, job.CreatedAt); age > state.Summary.OldestQueuedSeconds {
 				state.Summary.OldestQueuedSeconds = age
 			}
 		case StatusClaimed:
 			state.Summary.ClaimedJobs++
+			row.ClaimedJobs++
 			if age := ageSeconds(now, inflightStart(job)); age > state.Summary.OldestInflightSeconds {
 				state.Summary.OldestInflightSeconds = age
 			}
 		case StatusRunning:
 			state.Summary.RunningJobs++
+			row.RunningJobs++
 			if age := ageSeconds(now, inflightStart(job)); age > state.Summary.OldestInflightSeconds {
 				state.Summary.OldestInflightSeconds = age
 			}
 		case StatusAwaitingPayload, StatusAwaitingResult:
 			state.Summary.AwaitingTransfers++
+			row.AwaitingTransfers++
 			if age := ageSeconds(now, inflightStart(job)); age > state.Summary.OldestInflightSeconds {
 				state.Summary.OldestInflightSeconds = age
 			}
@@ -1049,6 +1125,12 @@ func (r *Registry) StateSnapshot() StateView {
 			state.Jobs = append(state.Jobs, view)
 		}
 	}
+	state.Types = make([]JobTypeSummary, 0, len(types))
+	for _, row := range types {
+		row.ActiveWorkers += unrestrictedWorkers
+		state.Types = append(state.Types, *row)
+	}
+	sort.Slice(state.Types, func(i, j int) bool { return state.Types[i].Type < state.Types[j].Type })
 	return state
 }
 
@@ -1056,142 +1138,116 @@ func (r *Registry) StateHTML() string {
 	return `
 <div class="jobs-view">
   <style>
-    .jobs-view { display: grid; gap: 1rem; }
-    .jobs-summary { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
-    .jobs-card, .jobs-panel { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--panel-strong); }
-    .jobs-card { padding: 0.85rem 0.95rem; }
-    .jobs-k { color: var(--muted); font-size: 0.76rem; letter-spacing: 0.06em; text-transform: uppercase; }
-    .jobs-v { margin-top: 0.28rem; font-size: 1.45rem; font-weight: 700; line-height: 1; }
-    .jobs-sub { margin-top: 0.25rem; color: var(--muted); font-size: 0.84rem; }
-    .jobs-grid { display: grid; gap: 1rem; grid-template-columns: minmax(280px, 0.95fr) minmax(0, 1.4fr); }
-    .jobs-panel { padding: 0.95rem 1rem; }
-    .jobs-panel h4 { margin: 0 0 0.75rem; font-size: 0.96rem; }
-    .jobs-list { display: grid; gap: 0.65rem; }
-    .jobs-row { display: grid; gap: 0.15rem; padding: 0.7rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: rgba(255,255,255,0.04); }
-    .jobs-row-head { display: flex; justify-content: space-between; gap: 0.75rem; align-items: center; }
-    .jobs-id { font-family: var(--mono); font-size: 0.8rem; color: var(--muted); }
-    .jobs-pill { display: inline-flex; align-items: center; padding: 0.16rem 0.46rem; border-radius: 999px; border: 1px solid var(--border); font-size: 0.76rem; color: var(--muted); }
-    .jobs-pill.live { color: var(--ok); }
-    .jobs-pill.warn { color: var(--warn); }
-    .jobs-meta { color: var(--muted); font-size: 0.85rem; line-height: 1.35; }
-    .jobs-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
-    .jobs-table th, .jobs-table td { text-align: left; padding: 0.56rem 0.45rem; border-bottom: 1px solid var(--border); vertical-align: top; }
-    .jobs-table th { color: var(--muted); font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.06em; }
-    .jobs-table td { color: var(--text); }
-    .jobs-table code { font-family: var(--mono); font-size: 0.79rem; }
-    .jobs-empty { color: var(--muted); font-size: 0.9rem; }
-    @media (max-width: 900px) { .jobs-grid { grid-template-columns: 1fr; } }
+    .jobs-view h3 { margin: 0 0 .75rem; }
+    .jobs-view .jobs-queue { margin-bottom: 1.25rem; }
+    .jobs-worker-scroll { max-height: min(55vh, 36rem); }
+    .jobs-worker-scroll thead th { position: sticky; top: 0; z-index: 1; }
   </style>
-  <div class="jobs-summary"></div>
-  <div class="jobs-grid">
-    <section class="jobs-panel">
-      <h4>Active Workers</h4>
-      <div class="jobs-list jobs-workers"></div>
-    </section>
-    <section class="jobs-panel">
-      <h4>Recent Jobs</h4>
-      <div class="jobs-jobs"></div>
-    </section>
+  <h3 id="jobs-types-title">Job types</h3>
+  <div class="table-scroll jobs-worker-scroll jobs-queue" tabindex="0" role="region" aria-labelledby="jobs-types-title">
+    <table class="overview-table">
+      <thead><tr>
+        <th scope="col">Job type</th><th scope="col" class="numeric">Active workers</th>
+        <th scope="col" class="numeric">Queued</th><th scope="col" class="numeric">Claimed</th>
+        <th scope="col" class="numeric">Running</th><th scope="col" class="numeric">Awaiting transfer</th>
+        <th scope="col" class="numeric">Completed</th><th scope="col" class="numeric">Failed</th>
+        <th scope="col" class="numeric">Canceled</th><th scope="col" class="numeric">Avg. queue wait</th>
+        <th scope="col" class="numeric">Avg. end-to-end</th>
+      </tr></thead>
+      <tbody class="jobs-types"></tbody>
+    </table>
+    <p class="empty jobs-types-empty" hidden>No job types recorded.</p>
   </div>
+  <h3 id="jobs-queue-title">Queue health</h3>
+  <div class="table-scroll jobs-queue" tabindex="0" role="region" aria-labelledby="jobs-queue-title">
+    <table class="overview-table">
+      <thead><tr>
+        <th scope="col" class="numeric">Queued jobs</th><th scope="col" class="numeric">Oldest queued</th>
+        <th scope="col" class="numeric">Running</th><th scope="col" class="numeric">Awaiting transfer</th>
+        <th scope="col" class="numeric">Avg. queue wait</th><th scope="col" class="numeric">Avg. end-to-end</th>
+        <th scope="col" class="numeric">Completed</th><th scope="col" class="numeric">Failed</th>
+      </tr></thead>
+      <tbody><tr class="jobs-summary"></tr></tbody>
+    </table>
+  </div>
+  <h3 id="jobs-worker-title">Workers</h3>
+  <div class="table-scroll jobs-worker-scroll" tabindex="0" role="region" aria-labelledby="jobs-worker-title">
+    <table class="overview-table">
+      <thead><tr>
+        <th scope="col">Worker</th><th scope="col">Status</th><th scope="col">Group</th>
+        <th scope="col">Job types</th><th scope="col">Claim mode</th>
+        <th scope="col" class="numeric">Claim streams</th><th scope="col">Last seen</th>
+      </tr></thead>
+      <tbody class="jobs-workers"></tbody>
+    </table>
+  </div>
+  <p class="empty jobs-empty" hidden>No recent worker claim activity.</p>
   <script>(function(){
-    function esc(v){ return String(v == null ? '' : v).replace(/[&<>"]/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]; }); }
-    function rel(ts){
-      if (!ts) return 'never';
-      var d = Math.max(0, Math.round((Date.now() - new Date(ts).getTime())/1000));
-      if (d < 5) return 'just now';
-      if (d < 60) return d + 's ago';
-      if (d < 3600) return Math.floor(d/60) + 'm ago';
-      return Math.floor(d/3600) + 'h ago';
+    const root = document.currentScript.closest('.jobs-view');
+    const summary = root.querySelector('.jobs-summary');
+    const workers = root.querySelector('.jobs-workers');
+    const types = root.querySelector('.jobs-types');
+    const typesEmpty = root.querySelector('.jobs-types-empty');
+    const empty = root.querySelector('.jobs-empty');
+    const number = new Intl.NumberFormat();
+    function duration(ms) {
+      if (ms < 1000) return number.format(Math.round(ms)) + ' ms';
+      if (ms < 60000) return (ms / 1000).toFixed(1) + ' s';
+      if (ms < 3600000) return (ms / 60000).toFixed(1) + ' min';
+      return (ms / 3600000).toFixed(1) + ' h';
     }
-    function secs(v){
-      v = Number(v || 0);
-      if (!isFinite(v) || v <= 0) return '0s';
-      if (v < 60) return Math.round(v) + 's';
-      if (v < 3600) return Math.floor(v/60) + 'm';
-      return Math.floor(v/3600) + 'h';
+    function cell(row, value, className, heading) {
+      const node = document.createElement(heading ? 'th' : 'td');
+      if (heading) node.scope = 'row';
+      if (className) node.className = className;
+      node.textContent = value;
+      row.append(node);
+      return node;
     }
-    function dur(ms){
-      ms = Number(ms || 0);
-      if (!isFinite(ms) || ms <= 0) return '0ms';
-      if (ms < 1000) return Math.round(ms) + 'ms';
-      var s = ms / 1000;
-      if (s < 60) return s.toFixed(s < 10 ? 1 : 0) + 's';
-      var m = s / 60;
-      if (m < 60) return m.toFixed(m < 10 ? 1 : 0) + 'm';
-      return (m / 60).toFixed(1) + 'h';
-    }
-    function statusTone(s){
-      s = String(s || '').toLowerCase();
-      if (s === 'running' || s === 'claimed') return 'live';
-      if (s === 'awaiting_payload' || s === 'awaiting_result' || s === 'queued') return 'warn';
-      return '';
-    }
-    function render(state, container){
-      state = state || {};
-      var summary = state.summary || {};
-      var workers = state.workers || [];
-      var jobs = state.jobs || [];
-      var summaryHost = container.querySelector('.jobs-summary');
-      if (summaryHost) {
-        summaryHost.innerHTML = [
-          ['Active Workers', summary.active_workers || 0, 'Seen in the last minute'],
-          ['Queued Users', summary.queued_jobs || 0, 'Clients waiting for a worker claim'],
-          ['Oldest Queue', secs(summary.oldest_queued_seconds), 'Age of the oldest queued job'],
-          ['Running', summary.running_jobs || 0, 'Currently processing'],
-          ['Awaiting Transfer', summary.awaiting_transfers || 0, 'Payload or result handoff'],
-          ['Completed', summary.completed_jobs || 0, 'Successful jobs since boot'],
-          ['Failed', summary.failed_jobs || 0, 'Failed jobs since boot'],
-          ['Avg Queue Wait', dur(summary.avg_queue_wait_ms), 'Average claim delay since boot'],
-          ['Avg End-to-End', dur(summary.avg_end_to_end_ms), 'Average created-to-terminal time']
-        ].map(function(card){
-          return '<article class="jobs-card"><div class="jobs-k">'+card[0]+'</div><div class="jobs-v">'+card[1]+'</div><div class="jobs-sub">'+card[2]+'</div></article>';
-        }).join('');
+    window.NFRX.registerRenderer('jobs', state => {
+      const health = state.summary || {};
+      const queued = health.queued_jobs || 0;
+      summary.replaceChildren();
+      for (const value of [number.format(queued), queued ? duration((health.oldest_queued_seconds || 0) * 1000) : '—',
+        number.format(health.running_jobs || 0), number.format(health.awaiting_transfers || 0),
+        duration(health.avg_queue_wait_ms || 0), duration(health.avg_end_to_end_ms || 0),
+        number.format(health.completed_jobs || 0), number.format(health.failed_jobs || 0)]) {
+        cell(summary, value, 'numeric');
       }
-      var workersHost = container.querySelector('.jobs-workers');
-      if (workersHost) {
-        if (!workers.length) {
-          workersHost.innerHTML = '<div class="jobs-empty">No recent worker claim activity.</div>';
-        } else {
-          workersHost.innerHTML = workers.map(function(w){
-            var name = w.worker_id || '(group only)';
-            var group = w.worker_group || 'none';
-            var tone = w.active ? 'live' : 'warn';
-            return '<div class="jobs-row">' +
-              '<div class="jobs-row-head"><strong>'+esc(name)+'</strong><span class="jobs-pill '+tone+'">'+(w.active ? 'active' : 'recent')+'</span></div>' +
-              '<div class="jobs-id">'+esc(group)+'</div>' +
-              '<div class="jobs-meta">mode '+esc(w.last_claim_mode || 'unknown')+' | seen '+esc(rel(w.last_seen_at))+(w.stream_count ? ' | streams '+esc(w.stream_count) : '')+'</div>' +
-              '<div class="jobs-meta">last job '+esc(w.last_job_id || 'none')+(w.types && w.types.length ? ' | types '+esc(w.types.join(', ')) : '')+'</div>' +
-            '</div>';
-          }).join('');
+      const typeRows = document.createDocumentFragment();
+      for (const type of state.types || []) {
+        const row = document.createElement('tr');
+        cell(row, type.type, 'name', true);
+        for (const value of [type.active_workers, type.queued_jobs, type.claimed_jobs, type.running_jobs,
+          type.awaiting_transfers, type.completed_jobs, type.failed_jobs, type.canceled_jobs]) {
+          cell(row, number.format(value), 'numeric');
         }
+        const hasHistory = type.completed_jobs + type.failed_jobs + type.canceled_jobs > 0;
+        cell(row, hasHistory ? duration(type.avg_queue_wait_ms) : '—', 'numeric');
+        cell(row, hasHistory ? duration(type.avg_end_to_end_ms) : '—', 'numeric');
+        typeRows.append(row);
       }
-      var jobsHost = container.querySelector('.jobs-jobs');
-      if (jobsHost) {
-        if (!jobs.length) {
-          jobsHost.innerHTML = '<div class="jobs-empty">No jobs recorded yet.</div>';
-        } else {
-          jobsHost.innerHTML = '<table class="jobs-table"><thead><tr><th>Status</th><th>Type</th><th>Affinity</th><th>Claimed By</th><th>Updated</th></tr></thead><tbody>' +
-            jobs.map(function(j){
-              var affinity = (j.worker_id || '-') + ' / ' + (j.worker_group || '-');
-              var claimed = (j.claimed_worker_id || '-') + ' / ' + (j.claimed_worker_group || '-');
-              var status = j.status || '';
-              var extra = j.queue_position ? ' #' + j.queue_position : '';
-              return '<tr>' +
-                '<td><span class="jobs-pill '+statusTone(status)+'">'+esc(status + extra)+'</span></td>' +
-                '<td><div>'+esc(j.type || '')+'</div><code>'+esc(j.id || '')+'</code></td>' +
-                '<td>'+esc(affinity)+'</td>' +
-                '<td>'+esc(claimed)+'</td>' +
-                '<td>'+esc(rel(j.updated_at))+'</td>' +
-              '</tr>';
-            }).join('') +
-            '</tbody></table>';
-        }
+      types.replaceChildren(typeRows);
+      typesEmpty.hidden = types.children.length > 0;
+      const rows = document.createDocumentFragment();
+      for (const worker of state.workers || []) {
+        const row = document.createElement('tr');
+        cell(row, worker.worker_id || 'Group only', 'name', true);
+        const status = document.createElement('span');
+        status.className = 'status';
+        status.dataset.tone = worker.active ? 'live' : 'warn';
+        status.textContent = worker.active ? 'Active' : 'Recent';
+        cell(row, '').append(status);
+        cell(row, worker.worker_group || '—');
+        cell(row, worker.types?.join(', ') || '—', 'name');
+        cell(row, worker.last_claim_mode || '—');
+        cell(row, number.format(worker.stream_count || 0), 'numeric');
+        cell(row, worker.last_seen_at ? new Date(worker.last_seen_at).toLocaleString() : '—');
+        rows.append(row);
       }
-    }
-    if (!window.NFRX) window.NFRX = { _renderers:{}, registerRenderer:function(id,fn){ this._renderers[id]=fn; } };
-    var section = (document.currentScript && document.currentScript.closest('section')) || null;
-    var id = (section && section.dataset && section.dataset.pluginId) || 'jobs';
-    window.NFRX.registerRenderer(id, function(state, container){ render(state, container); });
+      workers.replaceChildren(rows);
+      empty.hidden = workers.children.length > 0;
+    });
   })();</script>
 </div>`
 }

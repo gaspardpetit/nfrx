@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/gaspardpetit/nfrx/sdk/base/activity"
 	basemetrics "github.com/gaspardpetit/nfrx/sdk/base/metrics"
 	"github.com/google/uuid"
 )
@@ -41,10 +43,11 @@ type SessionInfo struct {
 
 // Registry manages connected relays.
 type Registry struct {
-	mu       sync.RWMutex
-	relays   map[string]*Relay
-	cfg      Config
-	draining func() bool
+	mu         sync.RWMutex
+	relays     map[string]*Relay
+	operations map[string]OperationSnapshot
+	cfg        Config
+	draining   func() bool
 }
 
 // New creates a new generic tunnel registry.
@@ -55,7 +58,7 @@ func New(cfg Config, drainingFn func() bool) *Registry {
 	if cfg.DeadAfter == 0 {
 		cfg.DeadAfter = 45 * time.Second
 	}
-	return &Registry{relays: make(map[string]*Relay), cfg: cfg, draining: drainingFn}
+	return &Registry{relays: make(map[string]*Relay), operations: make(map[string]OperationSnapshot), cfg: cfg, draining: drainingFn}
 }
 
 // RegisterAdapter decodes the first WS message and returns id,name,clientKey.
@@ -197,20 +200,38 @@ type SessionSnapshot struct {
 	StartedAt            time.Time
 	DurationMs           uint64
 }
+type OperationSnapshot struct {
+	Method    string `json:"method"`
+	Inflight  int    `json:"inflight"`
+	Calls     uint64 `json:"calls"`
+	Completed uint64 `json:"completed"`
+	Failed    uint64 `json:"failed"`
+	Canceled  uint64 `json:"canceled"`
+}
+
 type State struct {
-	Clients  []ClientSnapshot
-	Sessions []SessionSnapshot
+	Operations []OperationSnapshot
+	Clients    []ClientSnapshot
+	Sessions   []SessionSnapshot
 }
 
 func (r *Registry) Snapshot() State {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	st := State{}
+	operations := make(map[string]OperationSnapshot, len(r.operations))
+	for name, counts := range r.operations {
+		operations[name] = counts
+	}
 	for id, rl := range r.relays {
 		rl.Mu.Lock()
 		mcopy := make(map[string]int, len(rl.Methods))
 		for k, v := range rl.Methods {
 			mcopy[k] = v
+			counts := operations[k]
+			counts.Method = k
+			counts.Inflight += v
+			operations[k] = counts
 		}
 		status := "idle"
 		if rl.Inflight > 0 {
@@ -222,7 +243,36 @@ func (r *Registry) Snapshot() State {
 		}
 		rl.Mu.Unlock()
 	}
+	for _, counts := range operations {
+		st.Operations = append(st.Operations, counts)
+	}
+	sort.Slice(st.Operations, func(i, j int) bool { return st.Operations[i].Method < st.Operations[j].Method })
+	sort.Slice(st.Clients, func(i, j int) bool { return st.Clients[i].ID < st.Clients[j].ID })
 	return st
+}
+
+func (r *Registry) recordOperation(method string, outcome activity.Status) {
+	const maxOperations = 1024
+	if method == "" || len(method) > 256 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	counts, found := r.operations[method]
+	if !found && len(r.operations) >= maxOperations {
+		return
+	}
+	counts.Method = method
+	counts.Calls++
+	switch outcome {
+	case activity.Completed:
+		counts.Completed++
+	case activity.Canceled:
+		counts.Canceled++
+	default:
+		counts.Failed++
+	}
+	r.operations[method] = counts
 }
 
 // Adapter defines protocol hooks for the HTTP relay path.
@@ -255,7 +305,18 @@ func (r *Registry) HTTPHandler(ext string, getID func(*http.Request) string, ada
 		relay := r.relays[clientID]
 		r.mu.RUnlock()
 		reqID := uuid.NewString()
+		tracked := activity.Start(req.Context(), activity.Record{ID: reqID, Service: ext, Operation: ext + ".relay"})
+		outcome, failure := activity.Failed, "bad_request"
+		operation := ""
+		defer func() {
+			if req.Context().Err() != nil && outcome != activity.Completed {
+				outcome, failure = activity.Canceled, ""
+			}
+			tracked.Finish(outcome, failure)
+			r.recordOperation(operation, outcome)
+		}()
 		if relay == nil {
+			failure = "PROVIDER_UNAVAILABLE"
 			adapter.WriteError(w, nil, http.StatusServiceUnavailable, "PROVIDER_UNAVAILABLE", "relay offline", reqID)
 			return
 		}
@@ -270,10 +331,13 @@ func (r *Registry) HTTPHandler(ext string, getID func(*http.Request) string, ada
 		// Record generic request metric
 		basemetrics.RecordRequest(ext, "tunnel", jobType, label)
 		if !ok {
+			failure = errCode
 			adapter.WriteError(w, id, status, errCode, "invalid request", reqID)
 			basemetrics.RecordComplete(ext, "tunnel", jobType, label, errCode, false, 0)
 			return
 		}
+		operation = label
+		tracked.SetOperation(label)
 		// Simple bearer token extraction
 		auth := ""
 		if h := req.Header.Get("Authorization"); h != "" {
@@ -285,6 +349,7 @@ func (r *Registry) HTTPHandler(ext string, getID func(*http.Request) string, ada
 		relay.Mu.Lock()
 		if r.cfg.MaxConcurrencyPerClient > 0 && relay.Inflight >= r.cfg.MaxConcurrencyPerClient {
 			relay.Mu.Unlock()
+			failure = "LIMIT_EXCEEDED"
 			adapter.WriteError(w, id, http.StatusTooManyRequests, "LIMIT_EXCEEDED", "too many concurrent calls", reqID)
 			basemetrics.RecordComplete(ext, "tunnel", jobType, label, "LIMIT_EXCEEDED", false, 0)
 			return
@@ -296,6 +361,7 @@ func (r *Registry) HTTPHandler(ext string, getID func(*http.Request) string, ada
 		sid := uuid.NewString()
 		relay.Sessions[sid] = SessionInfo{Method: label, Start: time.Now()}
 		relay.Mu.Unlock()
+		tracked.Set(activity.Processing, clientID)
 		ch := relay.Register(sid)
 		start := time.Now()
 		defer func() {
@@ -303,7 +369,11 @@ func (r *Registry) HTTPHandler(ext string, getID func(*http.Request) string, ada
 			relay.Mu.Lock()
 			relay.Inflight--
 			if relay.Methods != nil {
-				relay.Methods[label]--
+				if relay.Methods[label] <= 1 {
+					delete(relay.Methods, label)
+				} else {
+					relay.Methods[label]--
+				}
 			}
 			delete(relay.Sessions, sid)
 			relay.Mu.Unlock()
@@ -311,11 +381,13 @@ func (r *Registry) HTTPHandler(ext string, getID func(*http.Request) string, ada
 		ctx, cancel := context.WithTimeout(req.Context(), requestTimeout)
 		defer cancel()
 		if ok, code, st := adapter.Open(ctx, relay, sid, reqID, label, auth); !ok {
+			failure = code
 			adapter.WriteError(w, id, st, code, "open failed", reqID)
 			basemetrics.RecordComplete(ext, "tunnel", jobType, label, code, false, time.Since(start))
 			return
 		}
 		if ok, code, st := adapter.WaitOpen(ctx, ch); !ok {
+			failure = code
 			adapter.WriteError(w, id, st, code, "open failed", reqID)
 			basemetrics.RecordComplete(ext, "tunnel", jobType, label, code, false, time.Since(start))
 			return
@@ -323,6 +395,7 @@ func (r *Registry) HTTPHandler(ext string, getID func(*http.Request) string, ada
 		// Mark started after successful open
 		basemetrics.RecordStart(ext, "tunnel", jobType, label)
 		if err := adapter.Send(ctx, relay, sid, payload); err != nil {
+			failure = "PROVIDER_UNAVAILABLE"
 			_ = adapter.Close(context.Background(), relay, sid, "relay_write_failed")
 			adapter.WriteError(w, id, http.StatusServiceUnavailable, "PROVIDER_UNAVAILABLE", "relay write failed", reqID)
 			basemetrics.RecordComplete(ext, "tunnel", jobType, label, "PROVIDER_UNAVAILABLE", false, time.Since(start))
@@ -330,11 +403,13 @@ func (r *Registry) HTTPHandler(ext string, getID func(*http.Request) string, ada
 		}
 		respBody, ok, code, st := adapter.WaitResponse(ctx, ch, maxRespBytes)
 		if !ok {
+			failure = code
 			_ = adapter.Close(context.Background(), relay, sid, "timeout")
 			adapter.WriteError(w, id, st, code, "timeout waiting for response", reqID)
 			basemetrics.RecordComplete(ext, "tunnel", jobType, label, code, false, time.Since(start))
 			return
 		}
+		outcome, failure = activity.Completed, ""
 		_ = adapter.Close(context.Background(), relay, sid, "done")
 		if len(respBody) == 0 {
 			adapter.WriteEmptyResult(w, id)
