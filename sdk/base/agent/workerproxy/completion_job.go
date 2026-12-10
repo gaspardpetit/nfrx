@@ -8,14 +8,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
 	ctrl "github.com/gaspardpetit/nfrx/sdk/api/control"
 	"github.com/google/uuid"
 )
-
-const completionBodyLimit = 32 << 20
 
 var completionHTTP = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -61,7 +60,7 @@ func handleCompletionJob(ctx, session context.Context, cfg Config, sendCh chan [
 		if err != nil {
 			return err
 		}
-		resp, err := completionRequest(ctx, http.MethodPost, broker+base+route, cfg.ClientKey, offer.Lease, data)
+		resp, err := completionRequest(ctx, http.MethodPost, broker+base+route, cfg.ClientKey, offer.Lease, bytes.NewReader(data), int64(len(data)))
 		if err != nil {
 			return err
 		}
@@ -89,14 +88,19 @@ func handleCompletionJob(ctx, session context.Context, cfg Config, sendCh chan [
 		fail("completion_payload_unavailable")
 		return
 	}
-	input, err := completionRequest(payloadCtx, http.MethodGet, broker+"/api/transfer/"+transfer.ChannelID, cfg.ClientKey, "", nil)
+	input, err := completionRequest(payloadCtx, http.MethodGet, broker+"/api/transfer/"+transfer.ChannelID, cfg.ClientKey, "", nil, 0)
 	if err != nil {
 		fail("completion_payload_unavailable")
 		return
 	}
-	body, err := readCompletionBody(input.Body)
+	body, bodySize, err := spoolCompletionBody(input.Body)
 	stopPayload()
-	if err != nil || input.StatusCode != http.StatusOK {
+	if err != nil {
+		fail("completion_payload_unavailable")
+		return
+	}
+	defer closeCompletionBody(body)
+	if input.StatusCode != http.StatusOK {
 		fail("completion_payload_unavailable")
 		return
 	}
@@ -105,7 +109,7 @@ func handleCompletionJob(ctx, session context.Context, cfg Config, sendCh chan [
 		Stream bool   `json:"stream"`
 		Tier   string `json:"service_tier"`
 	}
-	if json.Unmarshal(body, &meta) != nil || meta.Model != offer.Model || meta.Stream ||
+	if readCompletionFields(body, map[string]any{"model": &meta.Model, "stream": &meta.Stream, "service_tier": &meta.Tier}) != nil || meta.Model != offer.Model || meta.Stream ||
 		(meta.Tier != "" && meta.Tier != "flex") {
 		fail("invalid_completion_payload")
 		return
@@ -114,16 +118,17 @@ func handleCompletionJob(ctx, session context.Context, cfg Config, sendCh chan [
 		fail("completion_start_failed")
 		return
 	}
-	resp, err := completionRequest(ctx, http.MethodPost, cfg.BaseURL+req.Path, cfg.APIKey, "", body)
+	resp, err := completionRequest(ctx, http.MethodPost, cfg.BaseURL+req.Path, cfg.APIKey, "", body, bodySize)
 	if err != nil {
 		fail("completion_upstream_unavailable")
 		return
 	}
-	result, err := readCompletionBody(resp.Body)
-	if err != nil || !json.Valid(result) {
+	result, resultSize, err := spoolCompletionBody(resp.Body)
+	if err != nil {
 		fail("invalid_completion_response")
 		return
 	}
+	defer closeCompletionBody(result)
 	var usage struct {
 		Usage struct {
 			Input      uint64 `json:"input_tokens"`
@@ -132,7 +137,10 @@ func handleCompletionJob(ctx, session context.Context, cfg Config, sendCh chan [
 			Completion uint64 `json:"completion_tokens"`
 		} `json:"usage"`
 	}
-	_ = json.Unmarshal(result, &usage)
+	if err := readCompletionFields(result, map[string]any{"usage": &usage.Usage}); err != nil {
+		fail("invalid_completion_response")
+		return
+	}
 	generated, _ := json.Marshal(ctrl.CompletionJobGeneratedMessage{
 		Type: "completion_job_generated", RequestID: req.RequestID, Status: resp.StatusCode,
 		InputTokens: max(usage.Usage.Input, usage.Usage.Prompt), OutputTokens: max(usage.Usage.Output, usage.Usage.Completion),
@@ -154,7 +162,7 @@ func handleCompletionJob(ctx, session context.Context, cfg Config, sendCh chan [
 		fail("completion_result_unavailable")
 		return
 	}
-	upload, err := completionRequest(deliveryCtx, http.MethodPost, broker+"/api/transfer/"+transfer.ChannelID, cfg.ClientKey, "", result)
+	upload, err := completionRequest(deliveryCtx, http.MethodPost, broker+"/api/transfer/"+transfer.ChannelID, cfg.ClientKey, "", result, resultSize)
 	if err != nil {
 		fail("completion_delivery_failed")
 		return
@@ -169,10 +177,14 @@ func handleCompletionJob(ctx, session context.Context, cfg Config, sendCh chan [
 	}
 }
 
-func completionRequest(ctx context.Context, method, target, key, lease string, body []byte) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
+func completionRequest(ctx context.Context, method, target, key, lease string, body io.Reader, size int64) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
 		return nil, err
+	}
+	req.ContentLength = size
+	if file, ok := body.(*os.File); ok {
+		req.Body = io.NopCloser(file)
 	}
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
@@ -187,11 +199,21 @@ func completionRequest(ctx context.Context, method, target, key, lease string, b
 	return completionHTTP.Do(req)
 }
 
-func readCompletionBody(body io.ReadCloser) ([]byte, error) {
+func spoolCompletionBody(body io.ReadCloser) (*os.File, int64, error) {
 	defer func() { _ = body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(body, completionBodyLimit+1))
-	if len(data) > completionBodyLimit {
-		return nil, errors.New("completion body exceeds limit")
+	file, err := os.CreateTemp("", "nfrx-completion-*")
+	if err != nil {
+		return nil, 0, err
 	}
-	return data, err
+	size, err := io.Copy(file, body)
+	if err != nil {
+		closeCompletionBody(file)
+		return nil, 0, err
+	}
+	return file, size, nil
+}
+
+func closeCompletionBody(file *os.File) {
+	_ = file.Close()
+	_ = os.Remove(file.Name())
 }

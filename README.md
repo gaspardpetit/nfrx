@@ -908,8 +908,7 @@ the native Chat Completions or Responses JSON with the same `model`. Omit
 `stream` or set it to `false`. Omit `service_tier` or set it to `flex`.
 The worker requests the payload after reserving an inference slot and releases
 the slot after reading the backend response, before delivering that response
-on the `result` channel. Request and response bodies are each limited to
-32 MiB per worker task.
+on the `result` channel. The worker stages request and response bodies in temporary files.
 
 The result contains the backend's JSON, including a JSON error response when
 the backend returns one. Read `status_code`, `content_type`, and optional

@@ -179,8 +179,8 @@ Notes:
   `metadata.model` and optional `metadata.prompt_cache_key`. They can coexist
   with ordinary Jobs types and wait for a compatible `nfrx-llm` worker with
   available flex capacity. The request body is sent on the payload channel,
-  and the upstream JSON is returned on the result channel. Both bodies are
-  limited to 32 MiB per task. Completion transfer requests use a per-job
+  and the upstream JSON is returned on the result channel. The worker stages both bodies in temporary files.
+  Completion transfer requests use a per-job
   `X-NFRX-Job-Lease` provided by the broker in the worker offer.
 - `payload` and `result` endpoints create transfer channels (optional `key`, defaulting to `payload`/`result`) and emit events to the client.
 - `POST /api/jobs/{job_id}/status` returns `409` with `{ "error": "invalid_state" }` if the job is in a terminal state.
