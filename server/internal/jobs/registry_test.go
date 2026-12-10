@@ -68,7 +68,7 @@ func TestClaimJobFiltersByWorkerAffinity(t *testing.T) {
 	reg.queue = []string{"job-worker", "job-group", "job-both", "job-any"}
 	reg.mu.Unlock()
 
-	job := reg.claimNext([]string{"test"}, "worker-a", "group-z")
+	job, _ := reg.claimNext([]string{"test"}, "worker-a", "group-z")
 	if job == nil || job.ID != "job-worker" {
 		t.Fatalf("expected worker-targeted job, got %#v", job)
 	}
@@ -76,17 +76,17 @@ func TestClaimJobFiltersByWorkerAffinity(t *testing.T) {
 		t.Fatalf("expected claimed worker fields to be recorded, got %#v", job)
 	}
 
-	job = reg.claimNext([]string{"test"}, "worker-z", "group-a")
+	job, _ = reg.claimNext([]string{"test"}, "worker-z", "group-a")
 	if job == nil || job.ID != "job-group" {
 		t.Fatalf("expected group-targeted job, got %#v", job)
 	}
 
-	job = reg.claimNext([]string{"test"}, "worker-b", "group-a")
+	job, _ = reg.claimNext([]string{"test"}, "worker-b", "group-a")
 	if job == nil || job.ID != "job-both" {
 		t.Fatalf("expected exact worker/group job, got %#v", job)
 	}
 
-	job = reg.claimNext([]string{"test"}, "worker-c", "group-c")
+	job, _ = reg.claimNext([]string{"test"}, "worker-c", "group-c")
 	if job == nil || job.ID != "job-any" {
 		t.Fatalf("expected untargeted job, got %#v", job)
 	}
@@ -264,8 +264,8 @@ func TestClaimStreamStopsClaimingAfterDisconnect(t *testing.T) {
 
 	reg.mu.Lock()
 	reg.queue = append(reg.queue, "job-b")
+	reg.signalLocked()
 	reg.mu.Unlock()
-	reg.signal()
 
 	deadline := time.Now().Add(2 * time.Second)
 	for {
@@ -676,5 +676,64 @@ func expectEventType(t *testing.T, ch chan Event, typ string) Event {
 	case <-time.After(2 * time.Second):
 		t.Fatalf("timed out waiting for event %q", typ)
 		return Event{}
+	}
+}
+
+func TestEnqueueWakesAllClaimersWithoutLosingNextNotification(t *testing.T) {
+	reg := NewRegistry(transfer.NewRegistry(0), 0, 0)
+
+	wait := func(jobType, workerID string) <-chan struct{} {
+		t.Helper()
+		job, wake := reg.claimNext([]string{jobType}, workerID, "")
+		if job != nil || wake == nil {
+			t.Fatalf("expected %s to wait, got %v", workerID, job)
+		}
+		return wake
+	}
+	enqueue := func(jobType string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/jobs", strings.NewReader(`{"type":"`+jobType+`"}`))
+		resp := httptest.NewRecorder()
+		reg.HandleCreateJob(resp, req)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("create status = %d, want %d", resp.Code, http.StatusOK)
+		}
+	}
+	assertWoke := func(wake <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-wake:
+		default:
+			t.Fatal("enqueue left a claim waiter asleep")
+		}
+	}
+
+	asr := wait("asr.transcribe", "asr")
+	firstOCR := wait("ocr.extract", "ocr-a")
+	secondOCR := wait("ocr.extract", "ocr-b")
+	enqueue("ocr.extract")
+	enqueue("ocr.extract")
+	assertWoke(asr)
+	assertWoke(firstOCR)
+	assertWoke(secondOCR)
+
+	// Run the incompatible waiter first. It cannot claim the OCR queue or
+	// prevent either compatible waiter from also observing the notification.
+	nextASR := wait("asr.transcribe", "asr")
+	select {
+	case <-nextASR:
+		t.Fatal("waiter re-used a stale notification")
+	default:
+	}
+	a, _ := reg.claimNext([]string{"ocr.extract"}, "ocr-a", "")
+	b, _ := reg.claimNext([]string{"ocr.extract"}, "ocr-b", "")
+	if a == nil || b == nil || a.ID == b.ID {
+		t.Fatalf("OCR workers should claim distinct jobs, got %v and %v", a, b)
+	}
+	enqueue("asr.transcribe")
+	assertWoke(nextASR)
+	job, _ := reg.claimNext([]string{"asr.transcribe"}, "asr", "")
+	if job == nil {
+		t.Fatal("ASR worker did not claim the new job")
 	}
 }
