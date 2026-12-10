@@ -41,6 +41,26 @@ up to 1,000 PDF pages or images and a 50 MB payload (50,000,000 bytes),
 including multipart delimiters and headers. These limits apply to the PDF or
 image bundle actually uploaded.
 
+### Whole-document OCR batch
+
+```sh
+dotnet run --project examples/dotnet/example-nfrx-ocr -- --batch 8 long.pdf
+dotnet run --project examples/dotnet/example-nfrx-ocr -- --batch 8 --pages 0,2 long.pdf
+```
+
+The batch window is 1 to 64 admitted page jobs. Use a window close to the
+available OCR capacity. This mode requires a broker with the Jobs batch API.
+It opens the source once, copies pages as workers claim them, and collects
+the results over two resumable HTTP data streams. The sample retries
+submission with the same idempotency key, and reconnects both data directions
+using the same stream ID. Batch progress goes to standard error. The combined
+JSON keeps the requested page order and original zero-based indices.
+
+The 50 MB limit applies to each uploaded one-page PDF. Use `--pages` if the
+source exceeds the 1,000-page batch limit. Completed result bytes are briefly
+spooled to local temporary files while the sample runs. Ctrl+C requests batch
+cancellation.
+
 Both samples write JSON to standard output and job diagnostics to standard error.
 These two samples use standard Jobs transfers. The secure Jobs samples in the
 same solution demonstrate CMS encryption with a worker that supports that scheme.

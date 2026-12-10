@@ -2,6 +2,19 @@ using System.Globalization;
 using System.Net.Http.Headers;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
+using NfrxSdk;
+
+var batchWindow = 0;
+if (args.Length > 0 && args[0] == "--batch")
+{
+    if (args.Length < 3 || !int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out batchWindow)
+        || batchWindow is < 1 or > 64)
+    {
+        Console.Error.WriteLine("Specify a batch window from 1 to 64.");
+        return 2;
+    }
+    args = args[2..];
+}
 
 var hasPages = args.Length > 0 && args[0] == "--pages";
 var paths = hasPages ? args.Skip(2).ToArray() : args;
@@ -15,9 +28,9 @@ var mediaTypes = paths.Select(path => Path.GetExtension(path).ToLowerInvariant()
 }).ToArray();
 var pdf = mediaTypes.Length == 1 && mediaTypes[0] == "application/pdf";
 if (paths.Length is < 1 or > 1000 || mediaTypes.Contains("")
-    || (!pdf && (hasPages || mediaTypes.Contains("application/pdf"))))
+    || (!pdf && (batchWindow > 0 || hasPages || mediaTypes.Contains("application/pdf"))))
 {
-    Console.Error.WriteLine("Usage: example-nfrx-ocr [--pages 0,2,4] <document.pdf> OR example-nfrx-ocr <image> [image ...]");
+    Console.Error.WriteLine("Usage: example-nfrx-ocr [--batch 8] [--pages 0,2,4] <document.pdf> OR example-nfrx-ocr <image> [image ...]");
     return 2;
 }
 
@@ -47,6 +60,46 @@ if (hasPages)
 
 try
 {
+    if (batchWindow > 0)
+    {
+        using var source = PdfReader.Open(paths[0], PdfDocumentOpenMode.Import);
+        if (!hasPages && source.PageCount is > 0 and <= 1000)
+        {
+            pages.AddRange(Enumerable.Range(0, source.PageCount));
+        }
+        if (pages.Count == 0 || pages.Any(page => page >= source.PageCount))
+        {
+            Console.Error.WriteLine("Select 1 to 1,000 valid source page indices.");
+            return 2;
+        }
+
+        using var cancellation = new CancellationTokenSource();
+        ConsoleCancelEventHandler onCancel = (_, eventArgs) =>
+        {
+            eventArgs.Cancel = true;
+            cancellation.Cancel();
+        };
+        Console.CancelKeyPress += onCancel;
+        try
+        {
+            using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+            var url = Environment.GetEnvironmentVariable("NFRX_BASE_URL") ?? "http://localhost:8080";
+            var key = Environment.GetEnvironmentVariable("NFRX_API_KEY");
+            using var batch = new OcrBatch(new NfrxJobsClient(url, key, http), source);
+            return await batch.RunAsync(pages, batchWindow, new FileInfo(paths[0]).Length, cancellation.Token) ? 0 : 1;
+        }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException or
+            System.Text.Json.JsonException or InvalidOperationException)
+        {
+            Console.Error.WriteLine($"OCR batch failed: {error.Message}");
+            return 1;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= onCancel;
+        }
+    }
+
     const long maxBytes = 50_000_000;
     var sizes = paths.Select(path => new FileInfo(path).Length).ToArray();
     if (sizes.Any(size => size <= 0) || (!hasPages && (sizes.Any(size => size > maxBytes) || sizes.Sum() > maxBytes)))
