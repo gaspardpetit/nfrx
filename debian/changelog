@@ -1,4 +1,28 @@
-nfrx (0.9.7-1ubuntu1) UNRELEASED; urgency=medium
+nfrx (0.10.0-1ubuntu1) UNRELEASED; urgency=medium
+
+  * Release: v0.10.0 —
+    https://github.com/gaspardpetit/nfrx/releases/tag/v0.10.0
+  * ## What's Changed
+  * * Report macOS GPU utilization in worker heartbeats by @gaspardpetit
+    in https://github.com/gaspardpetit/nfrx/pull/272
+  * * Broadcast Jobs API queue wake-ups to all claimers by @gaspardpetit
+    in https://github.com/gaspardpetit/nfrx/pull/273
+  * * Support stdio upstreams in nfrx-mcp by @gaspardpetit in
+    https://github.com/gaspardpetit/nfrx/pull/271
+  * * Update Go, MCP, and .NET dependencies by @gaspardpetit in
+    https://github.com/gaspardpetit/nfrx/pull/274
+  * * Add prompt-cache affinity for Responses routing by @gaspardpetit
+    in https://github.com/gaspardpetit/nfrx/pull/275
+  * * Support LLM service tiers and a flex slot reserve by @gaspardpetit
+    in https://github.com/gaspardpetit/nfrx/pull/276
+  *
+  *
+  * **Full Changelog**:
+    https://github.com/gaspardpetit/nfrx/compare/v0.9.7...v0.10.0
+
+ -- CI <ci@example.invalid>  Thu, 10 Dec 2026 02:36:30 +0000
+
+nfrx (0.10.0-1) unstable; urgency=medium
 
   * Release: v0.9.7 —
     https://github.com/gaspardpetit/nfrx/releases/tag/v0.9.7
@@ -9,8 +33,9 @@ nfrx (0.9.7-1ubuntu1) UNRELEASED; urgency=medium
   *
   * **Full Changelog**:
     https://github.com/gaspardpetit/nfrx/compare/v0.9.6...v0.9.7
+  *
 
- -- CI <ci@example.invalid>  Wed, 06 May 2026 20:34:26 +0000
+ -- CI <ci@example.invalid>  Thu, 10 Dec 2026 02:36:30 +0000
 
 nfrx (0.9.7-1) unstable; urgency=medium
 
