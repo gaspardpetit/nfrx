@@ -1,4 +1,18 @@
-nfrx (0.10.1-1ubuntu1) UNRELEASED; urgency=medium
+nfrx (0.10.2-1ubuntu1) UNRELEASED; urgency=medium
+
+  * Release: v0.10.2 —
+    https://github.com/gaspardpetit/nfrx/releases/tag/v0.10.2
+  * ## What's Changed
+  * * Show current LLM worker status despite historical errors by
+    @gaspardpetit in https://github.com/gaspardpetit/nfrx/pull/282
+  *
+  *
+  * **Full Changelog**:
+    https://github.com/gaspardpetit/nfrx/compare/v0.10.1...v0.10.2
+
+ -- CI <ci@example.invalid>  Thu, 10 Dec 2026 06:19:06 +0000
+
+nfrx (0.10.2-1) unstable; urgency=medium
 
   * Release: v0.10.1 —
     https://github.com/gaspardpetit/nfrx/releases/tag/v0.10.1
@@ -17,8 +31,9 @@ nfrx (0.10.1-1ubuntu1) UNRELEASED; urgency=medium
   *
   * **Full Changelog**:
     https://github.com/gaspardpetit/nfrx/compare/v0.10.0...v0.10.1
+  *
 
- -- CI <ci@example.invalid>  Thu, 10 Dec 2026 06:07:54 +0000
+ -- CI <ci@example.invalid>  Thu, 10 Dec 2026 06:19:06 +0000
 
 nfrx (0.10.1-1) unstable; urgency=medium
 
