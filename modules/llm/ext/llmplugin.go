@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -18,9 +19,11 @@ import (
 type Plugin struct {
 	baseplugin.Base
 	// internal control plane
-	reg   *baseworker.Registry
-	mxreg *baseworker.MetricsRegistry
-	sch   baseworker.Scheduler
+	reg     *baseworker.Registry
+	mxreg   *baseworker.MetricsRegistry
+	sch     *baseworker.ScoreThenLeastBusyScheduler
+	queue   *openai.CompletionQueue
+	reserve int
 
 	// dependency-injected server state + options
 	srvState spi.ServerState
@@ -55,29 +58,23 @@ func (p *Plugin) RegisterRoutes(r spi.Router) {
 		g.Use(inflight.DrainableMiddleware())
 		// Adapt shared options to OpenAI-specific options
 		mpe := opt.Int(p.srvOpts.PluginOptions, p.ID(), "max_parallel_embeddings", 8)
-		qsz := opt.Int(p.srvOpts.PluginOptions, p.ID(), "queue_size", 100)
 		qus := opt.Int(p.srvOpts.PluginOptions, p.ID(), "queue_update_seconds", 10)
-		reserve := min(100, max(0, opt.Int(p.srvOpts.PluginOptions, p.ID(), "flex_reserve_percent", 50)))
-		oa := openai.Options{FlexReservePercent: reserve, RequestTimeout: p.srvOpts.RequestTimeout, MaxParallelEmbeddings: mpe, QueueSize: qsz, QueueUpdateSeconds: qus}
-		// Adapt internal control plane to SPI
+		qsz := opt.Int(p.srvOpts.PluginOptions, p.ID(), "queue_size", 100)
+		oa := openai.Options{FlexReservePercent: p.reserve, RequestTimeout: p.srvOpts.RequestTimeout, MaxParallelEmbeddings: mpe, QueueSize: qsz, QueueUpdateSeconds: qus}
 		wr := llmadapt.NewWorkerRegistry(p.reg)
 		sch := llmadapt.NewScheduler(p.sch)
 		mx := llmadapt.NewMetrics(p.mxreg)
-		// Construct a global completion queue for chat requests and surface capacity in state
-		var cq *openai.CompletionQueue
-		if qsz > 0 {
-			cq = openai.NewCompletionQueue(p.mxreg, qsz)
-		} else {
-			// still set capacity so UI reflects disabled queue
-			p.mxreg.SetSchedulerQueueCapacity(0)
-		}
 		g.Route("/v1", func(v1 spi.Router) {
-			openai.Mount(v1, wr, sch, mx, oa, cq)
+			openai.Mount(v1, wr, sch, mx, oa, p.queue)
 		})
 		g.Route("/id/{id}/v1", func(v1 spi.Router) {
-			openai.MountTargeted(v1, wr, mx, oa, cq)
+			openai.MountTargeted(v1, wr, mx, oa, p.queue)
 		})
 	})
+}
+
+func (p *Plugin) ExecuteCompletionJob(ctx context.Context, job spi.CompletionJob, claim func(string, func() bool) bool) string {
+	return p.queue.ExecuteCompletionJob(ctx, job, claim, p.sch, p.reserve, p.srvOpts.RequestTimeout, p.srvState)
 }
 
 // Scheduler returns the plugin's scheduler.
@@ -354,7 +351,9 @@ func New(
 		}
 	}()
 	id := Descriptor().ID
-	return &Plugin{Base: baseplugin.NewBase(Descriptor(), srvOpts.PluginOptions[id]), reg: reg, mxreg: mx, sch: sch, authMW: authMW, srvOpts: srvOpts, srvState: state}
+	queue := openai.NewCompletionQueue(mx, max(0, opt.Int(srvOpts.PluginOptions, id, "queue_size", 100)))
+	reserve := min(100, max(0, opt.Int(srvOpts.PluginOptions, id, "flex_reserve_percent", 50)))
+	return &Plugin{queue: queue, reserve: reserve, Base: baseplugin.NewBase(Descriptor(), srvOpts.PluginOptions[id]), reg: reg, mxreg: mx, sch: sch, authMW: authMW, srvOpts: srvOpts, srvState: state}
 }
 
 // (compat constructor removed) — use New with spi.Options

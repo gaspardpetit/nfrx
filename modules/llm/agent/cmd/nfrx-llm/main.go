@@ -149,6 +149,7 @@ func main() {
 		agentCfg[k] = v
 	}
 	gcfg := wp.Config{
+		CompletionJobs: true,
 		ServerURL:      cfg.ServerURL,
 		ClientKey:      cfg.ClientKey,
 		BaseURL:        cfg.CompletionBaseURL,

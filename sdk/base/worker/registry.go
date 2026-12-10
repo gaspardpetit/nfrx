@@ -17,6 +17,7 @@ const (
 )
 
 type Worker struct {
+	CompletionJobs     bool // Immutable for the registered session.
 	ID                 string
 	Name               string
 	Labels             map[string]bool
@@ -43,9 +44,17 @@ func (w *Worker) TryDispatchJob(id string, ch chan interface{}, msg interface{})
 }
 
 func (w *Worker) TryDispatchJobWithReserve(id string, ch chan interface{}, msg interface{}, reservePercent int) bool {
+	return w.tryDispatchJob(id, ch, msg, reservePercent, false)
+}
+
+func (w *Worker) TryDispatchCompletionJob(id string, ch chan interface{}, msg interface{}, reservePercent int) bool {
+	return w.tryDispatchJob(id, ch, msg, reservePercent, true)
+}
+
+func (w *Worker) tryDispatchJob(id string, ch chan interface{}, msg interface{}, reservePercent int, completionJob bool) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if !w.canDispatch(reservePercent) {
+	if !w.canDispatch(reservePercent) || (completionJob && !w.canDeliverCompletion()) {
 		return false
 	}
 	select {
@@ -63,6 +72,12 @@ func (w *Worker) canDispatch(reservePercent int) bool {
 	slots := w.MaxConcurrency
 	reserved := slots/100*reservePercent + (slots%100*reservePercent+99)/100
 	return !w.closed && w.InFlight < slots-reserved
+}
+
+// Keep worker memory bounded when callers delay reading results after
+// inference capacity has been released. Ordinary live dispatch is unaffected.
+func (w *Worker) canDeliverCompletion() bool {
+	return w.CompletionJobs && len(w.Jobs) < w.MaxConcurrency+2
 }
 
 func (w *Worker) CanDispatchWithReserve(reservePercent int) bool {

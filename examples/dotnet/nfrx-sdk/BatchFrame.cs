@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 
+namespace NfrxSdk;
+
 internal enum FrameKind : byte
 {
     OpenUpload = 1,

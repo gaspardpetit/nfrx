@@ -264,7 +264,7 @@ func connectAndServe(ctx context.Context, cancelAll context.CancelFunc, cfg Conf
 
 	// Populate AgentConfig for extensible values
 	agentCfg := currentAgentConfig(cfg)
-	regMsg := ctrl.RegisterMessage{Type: "register", WorkerID: cfg.ClientID, WorkerName: cfg.ClientName, Models: GetState().Labels, MaxConcurrency: GetState().MaxConcurrency, AgentConfig: agentCfg}
+	regMsg := ctrl.RegisterMessage{Type: "register", CompletionJobs: cfg.CompletionJobs && completionBrokerURL(cfg.ServerURL) != "", WorkerID: cfg.ClientID, WorkerName: cfg.ClientName, Models: GetState().Labels, MaxConcurrency: GetState().MaxConcurrency, AgentConfig: agentCfg}
 	vi := GetVersionInfo()
 	regMsg.Version = vi.Version
 	regMsg.BuildSHA = vi.BuildSHA
@@ -455,6 +455,27 @@ func connectAndServe(ctx context.Context, cancelAll context.CancelFunc, cfg Conf
 				end := ctrl.HTTPProxyResponseEndMessage{Type: "http_proxy_response_end", RequestID: hr.RequestID, Error: &ctrl.HTTPProxyError{Code: "worker_draining", Message: "worker is draining"}}
 				eb, _ := json.Marshal(end)
 				sendMsg(connCtx, sendCh, eb)
+				continue
+			}
+			if hr.CompletionJob != nil {
+				jobCtx, cancel := context.WithCancel(connCtx)
+				jobMu.Lock()
+				reqCancels[hr.RequestID] = cancel
+				jobMu.Unlock()
+				IncJobs()
+				go func() {
+					defer cancel()
+					defer func() {
+						jobMu.Lock()
+						delete(reqCancels, hr.RequestID)
+						jobMu.Unlock()
+					}()
+					defer func() {
+						_ = DecJobs()
+						checkDrain()
+					}()
+					handleCompletionJob(jobCtx, connCtx, cfg, sendCh, hr)
+				}()
 				continue
 			}
 			go handleHTTPProxy(connCtx, cfg, sendCh, hr, reqCancels, &jobMu, checkDrain)

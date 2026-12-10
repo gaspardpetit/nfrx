@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/gaspardpetit/nfrx/core/logx"
+	"github.com/gaspardpetit/nfrx/sdk/api/spi"
 	"github.com/gaspardpetit/nfrx/sdk/base/activity"
 	"github.com/gaspardpetit/nfrx/server/internal/transfer"
 )
@@ -36,6 +37,7 @@ const (
 )
 
 type Registry struct {
+	completion    spi.CompletionJobExecutor
 	mu            sync.Mutex
 	jobs          map[string]*Job
 	queue         []string
@@ -53,6 +55,8 @@ type Registry struct {
 }
 
 type Job struct {
+	completionLease    string
+	completionCancel   context.CancelFunc
 	BatchID            string
 	ClientReference    string
 	batchIndex         int
@@ -278,6 +282,10 @@ func (r *Registry) HandleCreateJob(w http.ResponseWriter, req *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "missing_type"})
 		return
 	}
+	if completionType(body.Type) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "completion_requires_batch"})
+		return
+	}
 	r.mu.Lock()
 	job := r.enqueueJobLocked(req.Context(), body)
 	r.signalLocked()
@@ -300,12 +308,21 @@ func (r *Registry) enqueueJobLocked(ctx context.Context, body CreateJobRequest) 
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
-	job.activity = activity.Start(ctx, activity.Record{
+	record := activity.Record{
 		ID: job.ID, Service: "jobs", Operation: job.Type, TargetWorker: job.WorkerID, TargetGroup: job.WorkerGroup,
-	})
+	}
+	if completionType(job.Type) {
+		record.Model, _ = job.Metadata["model"].(string)
+		record.Tier = "flex"
+	}
+	job.activity = activity.Start(ctx, record)
 	job.activity.Set(activity.Queued, "")
 	r.jobs[job.ID] = job
-	r.queue = append(r.queue, job.ID)
+	if completionType(job.Type) {
+		r.startCompletionLocked(ctx, job)
+	} else {
+		r.queue = append(r.queue, job.ID)
+	}
 	return job
 }
 
@@ -511,17 +528,20 @@ func (r *Registry) HandlePayloadRequest(w http.ResponseWriter, req *http.Request
 	var body TransferRequest
 	r.mu.Lock()
 	job := r.jobs[jobID]
-	if job == nil {
+	if job == nil || !completionLeaseMatches(job, req) {
 		r.mu.Unlock()
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found"})
 		return
 	}
-	if !canRequestTransfer(job.Status) {
+	if !canRequestTransfer(job.Status) || (completionType(job.Type) && job.Status != StatusClaimed) {
 		r.mu.Unlock()
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "invalid_state"})
 		return
 	}
 	r.mu.Unlock()
+	if completionType(job.Type) {
+		req.Body = http.MaxBytesReader(w, req.Body, 8<<10)
+	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
 		return
@@ -531,7 +551,7 @@ func (r *Registry) HandlePayloadRequest(w http.ResponseWriter, req *http.Request
 		key = strings.TrimSpace(*body.Key)
 	}
 	r.mu.Lock()
-	if !canRequestTransfer(job.Status) {
+	if !canRequestTransfer(job.Status) || (completionType(job.Type) && job.Status != StatusClaimed) {
 		r.mu.Unlock()
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "invalid_state"})
 		return
@@ -576,17 +596,20 @@ func (r *Registry) HandleResultRequest(w http.ResponseWriter, req *http.Request)
 	var body TransferRequest
 	r.mu.Lock()
 	job := r.jobs[jobID]
-	if job == nil {
+	if job == nil || !completionLeaseMatches(job, req) {
 		r.mu.Unlock()
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found"})
 		return
 	}
-	if !canRequestTransfer(job.Status) {
+	if !canRequestTransfer(job.Status) || (completionType(job.Type) && job.Status != StatusRunning) {
 		r.mu.Unlock()
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "invalid_state"})
 		return
 	}
 	r.mu.Unlock()
+	if completionType(job.Type) {
+		req.Body = http.MaxBytesReader(w, req.Body, 8<<10)
+	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
 		return
@@ -596,7 +619,7 @@ func (r *Registry) HandleResultRequest(w http.ResponseWriter, req *http.Request)
 		key = strings.TrimSpace(*body.Key)
 	}
 	r.mu.Lock()
-	if !canRequestTransfer(job.Status) {
+	if !canRequestTransfer(job.Status) || (completionType(job.Type) && job.Status != StatusRunning) {
 		r.mu.Unlock()
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "invalid_state"})
 		return
@@ -640,7 +663,7 @@ func (r *Registry) HandleStatusUpdate(w http.ResponseWriter, req *http.Request) 
 	var view JobView
 	r.mu.Lock()
 	job := r.jobs[jobID]
-	if job == nil {
+	if job == nil || !completionLeaseMatches(job, req) {
 		r.mu.Unlock()
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found"})
 		return
@@ -652,6 +675,9 @@ func (r *Registry) HandleStatusUpdate(w http.ResponseWriter, req *http.Request) 
 	}
 	var body StatusUpdateRequest
 	r.mu.Unlock()
+	if completionType(job.Type) {
+		req.Body = http.MaxBytesReader(w, req.Body, 8<<10)
+	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
 		return
@@ -667,12 +693,17 @@ func (r *Registry) HandleStatusUpdate(w http.ResponseWriter, req *http.Request) 
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "invalid_state"})
 		return
 	}
-	r.setJobStatusLocked(job, state, time.Now())
-	if body.Progress != nil {
-		job.Progress = body.Progress
+	if completionType(job.Type) && (job.Status != StatusAwaitingPayload || state != StatusRunning) {
+		r.mu.Unlock()
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "invalid_state"})
+		return
 	}
 	if body.Error != nil {
 		job.Error = body.Error
+	}
+	r.setJobStatusLocked(job, state, time.Now())
+	if body.Progress != nil {
+		job.Progress = body.Progress
 	}
 	view = r.viewLocked(job)
 	r.mu.Unlock()
@@ -926,10 +957,15 @@ func (r *Registry) setJobStatusLocked(job *Job, status string, now time.Time) {
 	}
 	terminal := !isTerminalStatus(prev) && isTerminalStatus(status)
 	if terminal {
+		if job.completionCancel != nil {
+			job.completionCancel()
+			job.completionCancel = nil
+			job.completionLease = ""
+		}
 		if prev == StatusQueued {
 			r.removeFromQueue(job.ID)
 		}
-		if status == StatusCanceled && r.transfer != nil {
+		if (status == StatusCanceled || (status == StatusFailed && completionType(job.Type))) && r.transfer != nil {
 			for _, channels := range []map[string]*TransferInfo{job.Payloads, job.Results} {
 				for _, info := range channels {
 					r.transfer.CancelPending(info.ChannelID)
@@ -957,6 +993,9 @@ func (r *Registry) setJobStatusLocked(job *Job, status string, now time.Time) {
 		code := ""
 		if status == StatusFailed {
 			code = "job_failed"
+			if completionType(job.Type) && job.Error != nil && job.Error.Code != "" {
+				code = job.Error.Code
+			}
 		}
 		job.activity.Finish(activity.Status(status), code)
 		job.activity = nil

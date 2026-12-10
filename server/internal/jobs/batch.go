@@ -156,6 +156,10 @@ func (r *Registry) handleCreateBatch(w http.ResponseWriter, req *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_job_descriptor"})
 			return
 		}
+		if code := r.validateCompletion(descriptor.CreateJobRequest); code != "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": code})
+			return
+		}
 		seen[ref] = true
 		descriptor.ClientReference = ref
 		batch.items[index] = batchItem{descriptor: descriptor, revision: batch.revision}

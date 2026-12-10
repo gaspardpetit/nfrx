@@ -380,7 +380,13 @@ paths:
   /api/jobs/batches:
     post:
       security: [ { BearerAuth: [] } ]
-      summary: Submit a bounded batch of ordinary Jobs API jobs
+      summary: Submit a bounded batch of Jobs API jobs
+      description: |
+        Batches can mix worker job types with completion.chat and completion.response.
+        Completion descriptors require metadata.model and may include metadata.prompt_cache_key.
+        Send the native non-streaming OpenAI request JSON on the payload channel and retrieve
+        the upstream JSON on the result channel. Completion jobs use flex capacity.
+        The result channel properties include status_code and content_type, plus request_id when supplied upstream.
       parameters:
         - in: header
           name: Idempotency-Key

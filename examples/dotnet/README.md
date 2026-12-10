@@ -64,3 +64,38 @@ cancellation.
 Both samples write JSON to standard output and job diagnostics to standard error.
 These two samples use standard Jobs transfers. The secure Jobs samples in the
 same solution demonstrate CMS encryption with a worker that supports that scheme.
+
+## Inference batch
+
+Use a broker and `nfrx-llm` workers that support inference jobs. Supply the
+client API key and broker URL through the same environment variables.
+
+Create `manifest.jsonl` with one descriptor per line:
+
+```jsonl
+{"custom_id":"summary","url":"/v1/chat/completions","model":"my-model","input_file":"chat.json"}
+{"custom_id":"classify","url":"/v1/responses","model":"my-model","input_file":"response.json"}
+```
+
+Use the same model in each descriptor and its native request body.
+
+```sh
+echo '{"model":"my-model","messages":[{"role":"user","content":"Summarize the purpose of OCR."}]}' > chat.json
+echo '{"model":"my-model","input":"Classify this request as OCR or transcription: extract text from a scan."}' > response.json
+```
+
+Body paths are
+relative to the manifest. You can include `prompt_cache_key` in a descriptor
+to request worker affinity. The sample accepts up to 1,000 items and defaults
+to an admission window of four. Use the optional final argument to change it.
+
+```sh
+dotnet run --project examples/dotnet/example-nfrx-inference-batch -- manifest.jsonl results 4
+```
+
+The sample uses two resumable batch streams. It prints progress on standard
+error and a JSON line for each received result on standard output. The line
+maps `custom_id` to a numbered JSON file and includes upstream status
+metadata. Use a fresh output directory for each run. Results can finish in
+any order. The sample saves upstream JSON error bodies and exits nonzero if
+any item fails. Ctrl+C requests batch cancellation.

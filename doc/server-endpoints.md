@@ -51,7 +51,7 @@ These endpoints are present when the `llm` plugin is enabled.
 
 | Verb & Endpoint | Parameters | Description | Auth |
 | --- | --- | --- | --- |
-| `GET /api/llm/connect` (WS) | Initial message `{ type: "register", client_key?: string, worker_id?: string, worker_name?: string, models?: [string], max_concurrency?: int, embedding_batch_size?: int }` | Worker connects to server. | Client key |
+| `GET /api/llm/connect` (WS) | Initial message `{ type: "register", client_key?: string, worker_id?: string, worker_name?: string, models?: [string], max_concurrency?: int, completion_jobs?: bool, embedding_batch_size?: int }` | Worker connects to server. | Client key |
 
 ### Client Usage
 
@@ -163,7 +163,7 @@ Notes:
 | `GET /api/jobs/batches/{batch_id}` | Path `{batch_id}` | Get the complete batch snapshot. | API key or API roles |
 | `GET /api/jobs/batches/{batch_id}/events` | Path `{batch_id}` | Stream an initial snapshot and changed items over SSE. | API key or API roles |
 | `POST /api/jobs/batches/{batch_id}/cancel` | Path `{batch_id}` | Cancel pending and unfinished items. | API key or API roles |
-| `POST /api/jobs/batches/{batch_id}/input?stream_id={uuid}` | Framed binary request body | Upload page chunks and acknowledge result chunks. | API key or API roles |
+| `POST /api/jobs/batches/{batch_id}/input?stream_id={uuid}` | Framed binary request body | Upload payload chunks and acknowledge result chunks. | API key or API roles |
 | `GET /api/jobs/batches/{batch_id}/output?stream_id={uuid}` | Path `{batch_id}`, query `stream_id` | Stream result chunks, credits, and transfer outcomes. | API key or API roles |
 | `GET /api/jobs/{job_id}` | Path `{job_id}` | Fetch current job status (polling). | API key or API roles |
 | `GET /api/jobs/{job_id}/events` | Path `{job_id}` | SSE stream of job events. | API key or API roles |
@@ -174,6 +174,13 @@ Notes:
 | `POST /api/jobs/{job_id}/status` | Path `{job_id}` | Update job status/progress/error. | Client key or client roles |
 
 Notes:
-- Jobs are stored in memory; this is not a durable queue.
+- Jobs and batches are stored in memory for the lifetime of the broker process.
+- Batch descriptors can include `completion.chat` and `completion.response` with
+  `metadata.model` and optional `metadata.prompt_cache_key`. They can coexist
+  with ordinary Jobs types and wait for a compatible `nfrx-llm` worker with
+  available flex capacity. The request body is sent on the payload channel,
+  and the upstream JSON is returned on the result channel. The worker stages both bodies in temporary files.
+  Completion transfer requests use a per-job
+  `X-NFRX-Job-Lease` provided by the broker in the worker offer.
 - `payload` and `result` endpoints create transfer channels (optional `key`, defaulting to `payload`/`result`) and emit events to the client.
 - `POST /api/jobs/{job_id}/status` returns `409` with `{ "error": "invalid_state" }` if the job is in a terminal state.

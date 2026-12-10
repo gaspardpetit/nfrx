@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/gaspardpetit/nfrx/api/generated"
+	"github.com/gaspardpetit/nfrx/sdk/api/spi"
 	"github.com/gaspardpetit/nfrx/sdk/base/activity"
 	baseauth "github.com/gaspardpetit/nfrx/sdk/base/auth"
 	"github.com/gaspardpetit/nfrx/sdk/base/inflight"
@@ -91,6 +92,12 @@ func New(cfg config.ServerConfig, stateReg *serverstate.Registry, plugins []plug
 	wrapper := generated.ServerInterfaceWrapper{Handler: impl}
 	transferReg := transfer.NewRegistry(60 * time.Second)
 	jobReg := jobs.NewRegistry(transferReg, cfg.JobsSSECloseDelay, cfg.JobsClientTTL)
+	for _, extension := range plugins {
+		if executor, ok := extension.(spi.CompletionJobExecutor); ok {
+			jobReg.SetCompletionExecutor(executor)
+			break
+		}
+	}
 	stateReg.Add(serverstate.Element{
 		ID:   "jobs",
 		Data: func() interface{} { return jobReg.StateSnapshot() },
