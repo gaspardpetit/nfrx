@@ -15,6 +15,9 @@ func ResponsesHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics spi.M
 	}
 	if _, ok := sched.(affinityScheduler); ok {
 		spec.affinity = &promptAffinity{}
+		if queue != nil {
+			spec.affinity = &queue.affinity
+		}
 	}
 	return generationProxyHandler(reg, sched, metrics, opts, queue, spec)
 }

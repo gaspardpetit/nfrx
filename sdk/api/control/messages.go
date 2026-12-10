@@ -3,6 +3,7 @@ package ctrl
 import "encoding/json"
 
 type RegisterMessage struct {
+	CompletionJobs bool     `json:"completion_jobs,omitempty"`
 	Type           string   `json:"type"`
 	WorkerID       string   `json:"worker_id"`
 	WorkerName     string   `json:"worker_name,omitempty"`
@@ -88,13 +89,27 @@ type CancelJobMessage struct {
 }
 
 type HTTPProxyRequestMessage struct {
-	Type      string            `json:"type"`
-	RequestID string            `json:"request_id"`
-	Method    string            `json:"method"`
-	Path      string            `json:"path"`
-	Headers   map[string]string `json:"headers,omitempty"`
-	Stream    bool              `json:"stream,omitempty"`
-	Body      []byte            `json:"body,omitempty"`
+	CompletionJob *CompletionJobOffer `json:"completion_job,omitempty"`
+	Type          string              `json:"type"`
+	RequestID     string              `json:"request_id"`
+	Method        string              `json:"method"`
+	Path          string              `json:"path"`
+	Headers       map[string]string   `json:"headers,omitempty"`
+	Stream        bool                `json:"stream,omitempty"`
+	Body          []byte              `json:"body,omitempty"`
+}
+
+type CompletionJobOffer struct {
+	Model string `json:"model"`
+	Lease string `json:"lease"`
+}
+
+type CompletionJobGeneratedMessage struct {
+	Type         string `json:"type"`
+	RequestID    string `json:"request_id"`
+	Status       int    `json:"status"`
+	InputTokens  uint64 `json:"input_tokens,omitempty"`
+	OutputTokens uint64 `json:"output_tokens,omitempty"`
 }
 
 type HTTPProxyResponseHeadersMessage struct {

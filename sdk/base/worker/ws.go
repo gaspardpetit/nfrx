@@ -84,7 +84,7 @@ func WSHandler(reg *Registry, metrics *MetricsRegistry, clientKey string, state 
 				}
 			}
 		}
-		wk := &Worker{ID: rm.WorkerID, Name: name, Labels: map[string]bool{}, MaxConcurrency: rm.MaxConcurrency, PreferredBatchSize: prefBatch, InFlight: 0, LastHeartbeat: time.Now(), Conn: c, Send: make(chan interface{}, 32), Jobs: make(map[string]chan interface{})}
+		wk := &Worker{CompletionJobs: rm.CompletionJobs, ID: rm.WorkerID, Name: name, Labels: map[string]bool{}, MaxConcurrency: rm.MaxConcurrency, PreferredBatchSize: prefBatch, InFlight: 0, LastHeartbeat: time.Now(), Conn: c, Send: make(chan interface{}, 32), Jobs: make(map[string]chan interface{})}
 		for _, m := range rm.Models {
 			wk.Labels[m] = true
 		}
@@ -263,6 +263,18 @@ func WSHandler(reg *Registry, metrics *MetricsRegistry, clientKey string, state 
 					if evt := logx.Log.Debug(); evt.Enabled() {
 						evt.Err(err).Str("worker_id", wk.ID).Str("worker_name", wk.Name).Str("type", env.Type).Bytes("body", msg).Msg("ws decode message detail")
 					}
+				}
+			case "completion_job_generated":
+				var m ctrl.CompletionJobGeneratedMessage
+				if json.Unmarshal(msg, &m) == nil {
+					wk.mu.Lock()
+					if ch := wk.Jobs[m.RequestID]; ch != nil {
+						select {
+						case ch <- m:
+						default:
+						}
+					}
+					wk.mu.Unlock()
 				}
 			case "http_proxy_response_headers":
 				var m ctrl.HTTPProxyResponseHeadersMessage

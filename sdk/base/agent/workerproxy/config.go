@@ -13,6 +13,7 @@ type HeartbeatSample struct {
 
 // Config holds the settings for the generic worker HTTP-proxy agent.
 type Config struct {
+	CompletionJobs bool
 	// Control-plane connection
 	ServerURL string
 	ClientKey string

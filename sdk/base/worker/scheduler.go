@@ -64,6 +64,14 @@ func (s *ScoreThenLeastBusyScheduler) PickWorkerWithPreference(task, preferredID
 }
 
 func (s *ScoreThenLeastBusyScheduler) PickWorkerWithReserve(task, preferredID, excludedID string, reservePercent int) (*Worker, error) {
+	return s.pickWorker(task, preferredID, excludedID, reservePercent, false)
+}
+
+func (s *ScoreThenLeastBusyScheduler) PickCompletionJobWorker(task, preferredID, excludedID string, reservePercent int) (*Worker, error) {
+	return s.pickWorker(task, preferredID, excludedID, reservePercent, true)
+}
+
+func (s *ScoreThenLeastBusyScheduler) pickWorker(task, preferredID, excludedID string, reservePercent int, completionJob bool) (*Worker, error) {
 	s.Reg.mu.RLock()
 	// snapshot pointers; we won't mutate workers inside lock except reading fields
 	workers := make([]*Worker, 0, len(s.Reg.workers))
@@ -78,7 +86,7 @@ func (s *ScoreThenLeastBusyScheduler) PickWorkerWithReserve(task, preferredID, e
 	)
 	for _, w := range workers {
 		w.mu.Lock()
-		capOK := w.ID != excludedID && w.canDispatch(reservePercent)
+		capOK := w.ID != excludedID && (!completionJob || w.canDeliverCompletion()) && w.canDispatch(reservePercent)
 		score := 0.0
 		if capOK {
 			// Score under worker lock to avoid races with model updates

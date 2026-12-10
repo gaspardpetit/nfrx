@@ -876,3 +876,47 @@ For manual end-to-end verification on a clean VM, see [desktop/windows/ACCEPTANC
 | MCP endpoint bearer auth | ✅ | `nfrx-mcp` requires `Authorization: Bearer <AUTH_TOKEN>` when set |
 | Role-based auth via reverse proxy | ✅ | `X-User-Roles` matched against `API_HTTP_ROLES` / `CLIENT_HTTP_ROLES` |
 | Private MCP Endpoints | ✅ | Allow clients to expose an ephemeral MCP server through the `nfrx-mcp` relay |
+
+### Batch inference
+
+Submit inference with the same Jobs batch API used for OCR and other job types.
+Each item has a client reference and a small routing descriptor, and a batch can
+mix inference and other Jobs types:
+
+```json
+{
+  "max_active_jobs": 4,
+  "jobs": [
+    {
+      "type": "completion.chat",
+      "client_reference": "summary",
+      "metadata": {"model": "my-model"}
+    },
+    {
+      "type": "completion.response",
+      "client_reference": "classification",
+      "metadata": {"model": "my-model", "prompt_cache_key": "opaque-key"}
+    }
+  ]
+}
+```
+
+POST the descriptor to `/api/jobs/batches`. Keep the batch events connection
+active while processing, and use the existing batch input and output streams
+for payloads and results. When the broker announces the `payload` channel, send
+the native Chat Completions or Responses JSON with the same `model`. Omit
+`stream` or set it to `false`. Omit `service_tier` or set it to `flex`.
+The worker requests the payload after reserving an inference slot and releases
+the slot after reading the backend response, before delivering that response
+on the `result` channel. Request and response bodies are each limited to
+32 MiB per worker task.
+
+The result contains the backend's JSON, including a JSON error response when
+the backend returns one. Read `status_code`, `content_type`, and optional
+`request_id` from the result transfer properties. Keep consuming announced
+results even when the upstream status indicates failure.
+
+Deploy a broker and `nfrx-llm` workers that support completion jobs. The broker
+routes these jobs through the existing flex reservation and honors eligible
+live requests in the shared inference queue. Ordinary Jobs workers continue
+to claim the other types in a mixed batch.

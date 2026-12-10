@@ -10,10 +10,11 @@ import (
 // CompletionQueue is a process-wide priority queue for generative LLM requests.
 // It tracks length and capacity in the LLM metrics registry for state reporting.
 type CompletionQueue struct {
-	mu    sync.Mutex
-	items []queuedRequest
-	cap   int
-	mx    *baseworker.MetricsRegistry
+	affinity promptAffinity
+	mu       sync.Mutex
+	items    []queuedRequest
+	cap      int
+	mx       *baseworker.MetricsRegistry
 }
 
 type queuedRequest struct {
