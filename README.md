@@ -919,3 +919,5 @@ Deploy a broker and `nfrx-llm` workers that support completion jobs. The broker
 routes these jobs through the existing flex reservation and honors eligible
 live requests in the shared inference queue. Ordinary Jobs workers continue
 to claim the other types in a mixed batch.
+
+Runnable inference batch examples are available for [.NET](examples/dotnet/README.md#inference-batch) and [Python](examples/python/README.md#inference-batch).
