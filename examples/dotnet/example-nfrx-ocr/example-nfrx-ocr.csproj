@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="PDFsharp" Version="6.2.4" />
+    <PackageReference Include="Pdfxport.Net" Version="7.0.7" />
     <ProjectReference Include="../nfrx-sdk/nfrx-sdk.csproj" />
     <Compile Include="../shared/JobSample.cs" Link="JobSample.cs" />
   </ItemGroup>

@@ -31,7 +31,7 @@ dotnet run --project examples/dotnet/example-nfrx-ocr -- page-1.png page-2.jpg
 ```
 
 Page indices start at zero. With `--pages`, the sample copies the requested PDF
-pages locally using PDFsharp and uploads only the new PDF. The copies retain
+pages locally using the MIT-licensed [Pdfxport.Net](https://github.com/gaspardpetit/Pdfxport.Net) library and uploads only the new PDF. The copies retain
 embedded text and vector content, and results carry the original page indices
 in the requested order. The client does not need an external PDF tool.
 
