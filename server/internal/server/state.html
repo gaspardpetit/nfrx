@@ -39,6 +39,7 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+.worker-group + .worker-group { margin-top: 1.25rem; }
 #activity:is([data-view="jobs"], [data-view="mcp"]) .generation-column,
 #activity[data-view="mcp"] .queue-column { display: none; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
@@ -361,12 +362,18 @@ button:disabled { opacity: .55; cursor: default; }
           </label>
         </div>
       </div>
-      <div class="table-scroll" tabindex="0" role="region" aria-labelledby="workers-title">
-        <table class="overview-table">
-          <thead><tr><th scope="col">Worker</th><th scope="col">Service</th><th scope="col">Status</th><th class="numeric" scope="col">Load</th><th class="numeric" scope="col">CPU</th><th class="numeric" scope="col">GPU</th><th class="numeric" scope="col">RAM</th><th scope="col">Last seen</th></tr></thead>
-          <tbody id="workers"></tbody>
-        </table>
-      </div>
+      <div id="workers"></div>
+      <template id="worker-group-template">
+        <section class="worker-group">
+          <h3><a></a></h3>
+          <div class="table-scroll" tabindex="0" role="region">
+            <table class="overview-table">
+              <thead><tr><th scope="col">Worker</th><th scope="col">Status</th><th class="numeric" scope="col">Load</th><th class="numeric" scope="col">CPU</th><th class="numeric" scope="col">GPU</th><th class="numeric" scope="col">RAM</th><th scope="col">Last seen</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+      </template>
       <p id="workers-empty" class="empty">Waiting for state.</p>
     </section>
   </section>
@@ -533,6 +540,8 @@ function normalizedWorker(service, worker) {
   return {service, name, seen, status, tone, attention, worker};
 }
 
+const workerGroups = new Map();
+
 function renderWorkers(plugins, ids) {
   const search = byId('worker-search').value.trim().toLowerCase();
   const filter = byId('worker-filter').value;
@@ -555,13 +564,12 @@ function renderWorkers(plugins, ids) {
   };
   list.sort((a, b) => score(b) - score(a) || a.name.localeCompare(b.name) || a.service.localeCompare(b.service));
 
-  const rows = document.createDocumentFragment();
+  const rowsByService = new Map();
   for (const {name, service, status, tone, seen, worker} of list) {
     const row = document.createElement('tr');
     const label = cell(row, name, 'name', true);
     const host = worker.host_info?.hostname;
     if (host && host !== name) label.title = host;
-    cell(row, nameOf(service));
     const statusLabel = document.createElement('span');
     statusLabel.className = 'status';
     statusLabel.dataset.tone = tone;
@@ -576,9 +584,35 @@ function renderWorkers(plugins, ids) {
     cell(row, percentage(worker.host_ram_used_percent), 'numeric');
     const lastSeen = cell(row, relativeTime(seen));
     if (seen) lastSeen.title = new Date(seen).toLocaleString();
-    rows.append(row);
+    if (!rowsByService.has(service)) rowsByService.set(service, document.createDocumentFragment());
+    rowsByService.get(service).append(row);
   }
-  byId('workers').replaceChildren(rows);
+  for (const [id, group] of workerGroups) {
+    if (rowsByService.has(id)) continue;
+    group.remove();
+    workerGroups.delete(id);
+  }
+  const host = byId('workers');
+  let index = 0;
+  for (const id of ids) {
+    const rows = rowsByService.get(id);
+    if (!rows) continue;
+    let group = workerGroups.get(id);
+    if (!group) {
+      group = byId('worker-group-template').content.firstElementChild.cloneNode(true);
+      const heading = group.querySelector('h3');
+      heading.id = 'workers-service-' + id;
+      const link = heading.querySelector('a');
+      link.textContent = nameOf(id);
+      link.href = '#' + encodeURIComponent(id);
+      group.querySelector('.table-scroll').setAttribute('aria-labelledby', heading.id);
+      workerGroups.set(id, group);
+    }
+    group.querySelector('tbody').replaceChildren(rows);
+    const next = host.children[index++];
+    if (next !== group) host.insertBefore(group, next || null);
+  }
+
   byId('workers-empty').hidden = list.length > 0;
   byId('workers-empty').textContent = workers.length ? 'No workers match these filters.' : 'No workers reporting state.';
 }
