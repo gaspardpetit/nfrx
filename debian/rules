@@ -43,7 +43,6 @@ override_dh_auto_build:
             server/cmd/nfrx \
             modules/llm/agent/cmd/nfrx-llm \
             modules/mcp/agent/cmd/nfrx-mcp \
-            modules/docling/agent/cmd/nfrx-docling \
             modules/asr/agent/cmd/nfrx-asr; do \
             bin=$$(basename $$pkg); \
             go build -ldflags "$(GO_LDFLAGS)" -o build/bin/$$bin ./$$pkg; \

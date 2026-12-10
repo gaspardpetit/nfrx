@@ -56,7 +56,6 @@ jobs:
           go build -ldflags "$LDFLAGS" -o dist/nfrx${EXT} ./server/cmd/nfrx
           go build -ldflags "$LDFLAGS" -o dist/nfrx-llm${EXT} ./modules/llm/agent/cmd/nfrx-llm
           go build -ldflags "$LDFLAGS" -o dist/nfrx-mcp${EXT} ./modules/mcp/agent/cmd/nfrx-mcp
-          go build -ldflags "$LDFLAGS" -o dist/nfrx-docling${EXT} ./modules/docling/agent/cmd/nfrx-docling
           go build -ldflags "$LDFLAGS" -o dist/nfrx-asr${EXT} ./modules/asr/agent/cmd/nfrx-asr
       - name: Package
         id: pkg
