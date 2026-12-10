@@ -41,7 +41,11 @@ func New(cfg config.ServerConfig, stateReg *serverstate.Registry, plugins []plug
 
 	var requests *activity.Store
 	var proxies activity.Proxies
-	if cfg.ActivityAPIKey != "" || len(cfg.ActivityHTTPRoles) > 0 {
+	switch {
+	case cfg.ActivityStateAccess:
+		requests = activity.NewStore()
+		r.Use(requests.MiddlewareWithoutIdentity)
+	case cfg.ActivityAPIKey != "" || len(cfg.ActivityHTTPRoles) > 0:
 		requests = activity.NewStore()
 		proxies = activityProxies(cfg.ActivityTrustedProxies)
 		r.Use(requests.Middleware(proxies))
@@ -150,12 +154,15 @@ func New(cfg config.ServerConfig, stateReg *serverstate.Registry, plugins []plug
 				jobReg.RegisterWorkerRoutes(wr)
 			})
 		})
-		if requests != nil {
+		if requests != nil && !cfg.ActivityStateAccess {
 			ar.Get("/state/activity", activityHandler(requests, cfg.ActivityAPIKey, cfg.ActivityHTTPRoles, proxies))
 		}
 		ar.Group(func(g chi.Router) {
 			if cfg.APIKey != "" || len(cfg.APIHTTPRoles) > 0 {
 				g.Use(api.APIAuthMiddleware(cfg.APIKey, cfg.APIHTTPRoles))
+			}
+			if cfg.ActivityStateAccess {
+				g.Get("/state/activity", activitySnapshotHandler(requests))
 			}
 			g.Get("/state", wrapper.GetApiState)
 			g.Get("/state/stream", wrapper.GetApiStateStream)
@@ -164,7 +171,7 @@ func New(cfg config.ServerConfig, stateReg *serverstate.Registry, plugins []plug
 		})
 	})
 
-	r.Get("/state", StatePageHandler())
+	r.Get("/state", StatePageHandler(cfg.ActivityStateAccess))
 
 	if cfg.MetricsAddr == fmt.Sprintf(":%d", cfg.Port) {
 		r.Handle("/metrics", promhttp.HandlerFor(preg, promhttp.HandlerOpts{}))

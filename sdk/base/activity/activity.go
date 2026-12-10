@@ -109,6 +109,14 @@ func peerAddress(r *http.Request) netip.Addr {
 	return addr.Unmap()
 }
 
+// MiddlewareWithoutIdentity records request activity without capturing caller identity.
+func (s *Store) MiddlewareWithoutIdentity(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), contextKey{}, requestContext{store: s})
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 func (s *Store) Middleware(proxies Proxies) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

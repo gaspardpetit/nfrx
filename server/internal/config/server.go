@@ -23,6 +23,7 @@ type ServerConfig struct {
 	APIHTTPRoles []string `yaml:"api_http_roles"`
 	// ClientHTTPRoles are roles that, when present in X-User-Roles, grant client connect access
 	ClientHTTPRoles        []string `yaml:"client_http_roles"`
+	ActivityStateAccess    bool     `yaml:"activity_state_access"`
 	ActivityAPIKey         string   `yaml:"activity_api_key"`
 	ActivityHTTPRoles      []string `yaml:"activity_http_roles"`
 	ActivityTrustedProxies []string `yaml:"activity_trusted_proxies"`
@@ -102,6 +103,9 @@ func (c *ServerConfig) ApplyEnv() {
 	}
 	if v := commoncfg.GetEnv("CLIENT_HTTP_ROLES", ""); v != "" {
 		c.ClientHTTPRoles = splitComma(v)
+	}
+	if enabled, err := strconv.ParseBool(commoncfg.GetEnv("ACTIVITY_STATE_ACCESS", "")); err == nil {
+		c.ActivityStateAccess = enabled
 	}
 	if v := commoncfg.GetEnv("ACTIVITY_API_KEY", ""); v != "" {
 		c.ActivityAPIKey = v

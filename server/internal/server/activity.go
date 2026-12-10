@@ -28,12 +28,17 @@ func activityProxies(values []string) activity.Proxies {
 	return proxies
 }
 
-func activityHandler(store *activity.Store, key string, roles []string, proxies activity.Proxies) http.HandlerFunc {
-	read := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func activitySnapshotHandler(store *activity.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
 		offset, _ := strconv.Atoi(r.URL.Query().Get("finished_offset"))
 		_ = json.NewEncoder(w).Encode(store.SnapshotService(100, max(0, offset), r.URL.Query().Get("service")))
-	})
+	}
+}
+
+func activityHandler(store *activity.Store, key string, roles []string, proxies activity.Proxies) http.HandlerFunc {
+	read := activitySnapshotHandler(store)
 	checkRoles := baseauth.BearerAnyOrRolesMiddleware(nil, roles)(read)
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

@@ -41,7 +41,8 @@
 [hidden] { display: none !important; }
 .worker-group + .worker-group { margin-top: 1.25rem; }
 #activity:is([data-view="jobs"], [data-view="mcp"]) .generation-column,
-#activity[data-view="mcp"] .queue-column { display: none; }
+#activity[data-view="mcp"] .queue-column,
+#activity[data-access="state"] .identity { display: none; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 a { color: var(--accent); }
 button, select, input { font: inherit; }
@@ -378,7 +379,7 @@ button:disabled { opacity: .55; cursor: default; }
   </section>
 
   <div id="details"></div>
-  <section id="activity" aria-labelledby="activity-title" hidden>
+  <section id="activity" data-access="" aria-labelledby="activity-title" hidden>
     <section class="panel" aria-labelledby="activity-title">
       <div class="panel-head">
         <h2 id="activity-title">Request log</h2>
@@ -395,7 +396,7 @@ button:disabled { opacity: .55; cursor: default; }
             <th scope="col" class="numeric queue-column">Queue wait</th><th scope="col" class="numeric">Processing time</th>
             <th scope="col" class="numeric generation-column">Tokens</th>
             <th scope="col" class="numeric generation-column" title="Output tokens per second over broker processing time">Output tok/s</th>
-            <th scope="col">Worker</th><th scope="col">Client</th>
+            <th scope="col">Worker</th><th scope="col" class="identity">Client</th>
           </tr></thead>
           <tbody id="activity-rows"></tbody>
         </table>
@@ -863,15 +864,17 @@ async function loadActivity() {
   stopActivity();
   const controller = new AbortController();
   activityController = controller;
-  const headers = operatorToken ? {Authorization: 'Bearer ' + operatorToken} : authHeaders();
+  const usesStateAccess = byId('activity').dataset.access === 'state';
+  const headers = !usesStateAccess && operatorToken ? {Authorization: 'Bearer ' + operatorToken} : authHeaders();
   const status = byId('activity-status');
   try {
     const query = new URLSearchParams({finished_offset: activityOffset});
     if (activityView !== 'activity') query.set('service', activityView);
     const response = await fetch('/api/state/activity?' + query, {headers, signal: controller.signal});
     if (response.status === 401 || response.status === 403 || response.status === 404) {
-      status.textContent = response.status === 404 ? 'Client activity is disabled on this broker.' : 'Operator access required.';
-      byId('activity-token').hidden = response.status === 404;
+      status.textContent = response.status === 404 ? 'Client activity is disabled on this broker.' :
+        usesStateAccess ? 'Dashboard access required.' : 'Operator access required.';
+      byId('activity-token').hidden = response.status === 404 || usesStateAccess;
       byId('activity-rows').replaceChildren();
       byId('activity-note').hidden = true;
       byId('activity-pagination').hidden = true;
