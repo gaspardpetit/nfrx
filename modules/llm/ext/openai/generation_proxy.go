@@ -71,7 +71,7 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 		reqID := uuid.NewString()
 		logID := chiMiddleware.GetReqID(r.Context())
 		tracked := activity.Start(r.Context(), activity.Record{
-			ID: reqID, Operation: spec.operationName, Model: meta.Model, Tier: tier.String(),
+			ID: reqID, Service: "llm", Operation: spec.operationName, Model: meta.Model, Tier: tier.String(),
 		})
 		var tokensIn, tokensOut uint64
 		outcome, code := activity.Failed, "dispatch_failed"

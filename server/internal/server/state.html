@@ -366,7 +366,8 @@ button:disabled { opacity: .55; cursor: default; }
     </section>
   </section>
 
-  <section id="activity" aria-label="Client activity" hidden>
+  <div id="details"></div>
+  <section id="activity" aria-labelledby="activity-title" hidden>
     <section class="panel" aria-labelledby="activity-title">
       <div class="panel-head">
         <h2 id="activity-title">Request log</h2>
@@ -397,7 +398,6 @@ button:disabled { opacity: .55; cursor: default; }
     </section>
   </section>
 
-  <div id="details"></div>
   <details class="raw" id="broker-details" hidden><summary>Broker diagnostics</summary><p><span id="broker-inflight">0</span> active requests tracked for graceful shutdown</p></details>
 </main>
 <script>
@@ -667,7 +667,7 @@ function openPlugin(id) {
   });
 }
 
-const operationNames = {'llm.response': 'Responses', 'llm.completion': 'Chat completions'};
+const operationNames = {'llm.response': 'Responses', 'llm.completion': 'Chat completions', 'mcp.relay': 'MCP relay'};
 const requestDate = new Intl.DateTimeFormat(undefined, {
   month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit',
 });
@@ -675,6 +675,8 @@ let operatorToken = '';
 let activityController = null;
 let activityTimer = null;
 let activityOffset = 0;
+let activityView = null;
+const requestViews = new Set(["llm", "jobs", "mcp", "activity"]);
 let activitySignature = '';
 
 function elapsed(start, end) {
@@ -788,7 +790,9 @@ async function loadActivity() {
   const headers = operatorToken ? {Authorization: 'Bearer ' + operatorToken} : authHeaders();
   const status = byId('activity-status');
   try {
-    const response = await fetch('/api/state/activity?finished_offset=' + activityOffset, {headers, signal: controller.signal});
+    const query = new URLSearchParams({finished_offset: activityOffset});
+    if (activityView !== 'activity') query.set('service', activityView);
+    const response = await fetch('/api/state/activity?' + query, {headers, signal: controller.signal});
     if (response.status === 401 || response.status === 403 || response.status === 404) {
       status.textContent = response.status === 404 ? 'Client activity is disabled on this broker.' : 'Operator access required.';
       byId('activity-token').hidden = response.status === 404;
@@ -850,7 +854,19 @@ function render() {
   }
   byId('worker-connection').hidden = selected === 'activity';
   byId('overview').hidden = selected !== 'workers';
-  const showActivity = selected === 'activity' || selected === 'workers';
+  const showActivity = requestViews.has(selected);
+  const nextActivityView = showActivity ? selected : null;
+  if (nextActivityView !== activityView) {
+    stopActivity();
+    activityView = nextActivityView;
+    activityOffset = 0;
+    activitySignature = '';
+    byId('activity-rows').replaceChildren();
+    byId('activity-note').hidden = true;
+    byId('activity-pagination').hidden = true;
+    byId('activity-token').hidden = true;
+    byId('activity-status').textContent = 'Loading activity…';
+  }
   byId('activity').hidden = !showActivity;
   byId('broker-details').hidden = selected !== 'workers' || !plugins.server;
   if (plugins.server) byId('broker-inflight').textContent = formatCount(plugins.server.drainable_inflight);

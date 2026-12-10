@@ -11,7 +11,7 @@ import (
 func TestIdentityAndLifecycle(t *testing.T) {
 	store := NewStore()
 	proxies := Proxies{netip.MustParsePrefix("127.0.0.1/32")}
-	start := func(id, peer string) *Request {
+	start := func(id, peer, service string) *Request {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/api/llm/v1/responses", nil)
 		req.RemoteAddr = peer
@@ -20,21 +20,24 @@ func TestIdentityAndLifecycle(t *testing.T) {
 		req.Header.Set("X-Forwarded-For", "203.0.113.8")
 		var record *Request
 		store.Middleware(proxies)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-			record = Start(r.Context(), Record{ID: id, Operation: "llm.response"})
+			record = Start(r.Context(), Record{ID: id, Service: service, Operation: "llm.response"})
 		})).ServeHTTP(httptest.NewRecorder(), req)
 		if record == nil {
 			t.Fatal("missing activity")
 		}
 		return record
 	}
-	first := start("first", "127.0.0.1:12345")
-	second := start("second", "198.51.100.1:12345")
+	first := start("first", "127.0.0.1:12345", "llm")
+	second := start("second", "198.51.100.1:12345", "jobs")
 	view := store.Snapshot(100, 0)
 	if len(view.Ongoing) != 2 || view.Ongoing[0].ID != "second" || view.Ongoing[0].UserID != "" || view.Ongoing[0].ClientIP != "198.51.100.1" {
 		t.Fatalf("unexpected active records: %+v", view.Ongoing)
 	}
 	if got := view.Ongoing[1]; got.Status != Received || got.UserID != "opaque-id" || got.ClientIP != "192.0.2.24" {
 		t.Fatalf("unexpected trusted identity: %+v", got)
+	}
+	if got := store.SnapshotService(1, 0, "llm"); got.OngoingTotal != 1 || len(got.Ongoing) != 1 || got.Ongoing[0].ID != "first" {
+		t.Fatalf("unexpected ongoing service filter: %+v", got)
 	}
 	first.Set(Queued, "")
 	first.Set(Processing, "worker")
@@ -52,6 +55,12 @@ func TestIdentityAndLifecycle(t *testing.T) {
 	}
 	if page := store.Snapshot(1, 1); len(page.Finished) != 1 || page.Finished[0].ID != "first" || page.FinishedTotal != 2 {
 		t.Fatalf("unexpected second page: %+v", page)
+	}
+	if got := store.SnapshotService(1, 0, "llm"); got.FinishedTotal != 1 || len(got.Finished) != 1 || got.Finished[0].ID != "first" {
+		t.Fatalf("unexpected finished service filter: %+v", got)
+	}
+	if got := store.SnapshotService(1, 1, "llm"); got.FinishedTotal != 1 || len(got.Finished) != 0 {
+		t.Fatalf("unexpected service pagination: %+v", got)
 	}
 	t.Cleanup(func() { store.timer.Stop() })
 }

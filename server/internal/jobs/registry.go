@@ -253,7 +253,7 @@ func (r *Registry) HandleCreateJob(w http.ResponseWriter, req *http.Request) {
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
 	}
-	job.activity = activity.Start(req.Context(), activity.Record{ID: job.ID, Operation: job.Type})
+	job.activity = activity.Start(req.Context(), activity.Record{ID: job.ID, Service: "jobs", Operation: job.Type})
 	job.activity.Set(activity.Queued, "")
 	r.mu.Lock()
 	r.jobs[job.ID] = job

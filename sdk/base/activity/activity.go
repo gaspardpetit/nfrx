@@ -37,6 +37,7 @@ type TokenUsage struct {
 }
 
 type Record struct {
+	Service      string      `json:"service,omitempty"`
 	ID           string      `json:"id"`
 	Operation    string      `json:"operation"`
 	Model        string      `json:"model,omitempty"`
@@ -250,18 +251,33 @@ func (s *Store) schedulePrune(now time.Time) {
 }
 
 func (s *Store) Snapshot(limit, finishedOffset int) Snapshot {
+	return s.SnapshotService(limit, finishedOffset, "")
+}
+
+func (s *Store) SnapshotService(limit, finishedOffset int, service string) Snapshot {
 	s.mu.Lock()
 	s.pruneFinished(time.Now())
 	view := Snapshot{
 		Ongoing: make([]Record, 0, len(s.active)), Finished: make([]Record, 0, min(limit, s.finished.Len())),
-		OngoingTotal: len(s.active), FinishedTotal: s.finished.Len(),
 	}
 	for _, record := range s.active {
-		view.Ongoing = append(view.Ongoing, record)
+		if service == "" || record.Service == service {
+			view.Ongoing = append(view.Ongoing, record)
+		}
 	}
-	for entry, i := s.finished.Front(), 0; entry != nil && len(view.Finished) < limit; entry, i = entry.Next(), i+1 {
-		if i >= finishedOffset {
-			view.Finished = append(view.Finished, entry.Value.(Record))
+	view.OngoingTotal = len(view.Ongoing)
+	for entry := s.finished.Front(); entry != nil; entry = entry.Next() {
+		record := entry.Value.(Record)
+		if service != "" && record.Service != service {
+			continue
+		}
+		if view.FinishedTotal >= finishedOffset && len(view.Finished) < limit {
+			view.Finished = append(view.Finished, record)
+		}
+		view.FinishedTotal++
+		if service == "" && len(view.Finished) == limit {
+			view.FinishedTotal = s.finished.Len()
+			break
 		}
 	}
 	s.mu.Unlock()

@@ -32,7 +32,7 @@ func activityHandler(store *activity.Store, key string, roles []string, proxies 
 	read := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		offset, _ := strconv.Atoi(r.URL.Query().Get("finished_offset"))
-		_ = json.NewEncoder(w).Encode(store.Snapshot(100, max(0, offset)))
+		_ = json.NewEncoder(w).Encode(store.SnapshotService(100, max(0, offset), r.URL.Query().Get("service")))
 	})
 	checkRoles := baseauth.BearerAnyOrRolesMiddleware(nil, roles)(read)
 	return func(w http.ResponseWriter, r *http.Request) {
