@@ -40,6 +40,16 @@ func (p *stdioProvider) reset() {
 	}
 }
 
+// A transport write can block before it checks the request context. Closing
+// the child connection independently releases the pipe and lets reset finish.
+func (p *stdioProvider) interruptOnCancel(ctx context.Context) func() bool {
+	conn, cancel := p.conn, p.cancel
+	return context.AfterFunc(ctx, func() {
+		cancel()
+		_ = conn.Close()
+	})
+}
+
 func (p *stdioProvider) connect(ctx context.Context) error {
 	conn, err := mcpclient.NewStdioConnector(p.config)
 	if err != nil {
@@ -53,12 +63,16 @@ func (p *stdioProvider) connect(ctx context.Context) error {
 	}
 	initCtx, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
+	interrupt := p.interruptOnCancel(initCtx)
 	p.init, err = conn.Initialize(initCtx, protocol.InitializeRequest{
 		Params: protocol.InitializeParams{
 			ProtocolVersion: protocol.LATEST_PROTOCOL_VERSION,
 			ClientInfo:      protocol.Implementation{Name: "nfrx-mcp", Version: "1"},
 		},
 	})
+	if !interrupt() {
+		err = initCtx.Err()
+	}
 	if err != nil {
 		p.reset()
 	}
@@ -99,10 +113,14 @@ func (p *stdioProvider) call(ctx context.Context, payload []byte) ([]byte, error
 		response.Result = struct{}{}
 	default:
 		p.nextID++
+		interrupt := p.interruptOnCancel(ctx)
 		reply, err := p.conn.Transport().SendRequest(ctx, transport.JSONRPCRequest{
 			JSONRPC: protocol.JSONRPC_VERSION, ID: protocol.NewRequestId(p.nextID),
 			Method: req.Method, Params: req.Params,
 		})
+		if !interrupt() {
+			err = ctx.Err()
+		}
 		if err != nil {
 			p.reset()
 			return nil, err

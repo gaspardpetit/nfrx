@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -59,6 +60,11 @@ func newTransportConnector(t transport.Interface, maxInFlight int) *transportCon
 func (c *transportConnector) Start(ctx context.Context) error {
 	if err := c.t.Start(ctx); err != nil {
 		return err
+	}
+	if stdio, ok := c.t.(*transport.Stdio); ok && stdio.Stderr() != nil {
+		go func(stderr io.Reader) {
+			_, _ = io.Copy(io.Discard, stderr)
+		}(stdio.Stderr())
 	}
 	type connectionLostSetter interface{ SetConnectionLostHandler(func(error)) }
 	if setter, ok := c.t.(connectionLostSetter); ok {
