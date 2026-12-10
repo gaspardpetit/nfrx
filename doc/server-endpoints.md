@@ -159,7 +159,7 @@ Notes:
 | Verb & Endpoint | Parameters | Description | Auth |
 | --- | --- | --- | --- |
 | `POST /api/jobs` | Body `{ type: string, metadata?: object }` | Create a new job. | API key or API roles |
-| `POST /api/jobs/batches` | Body `{ jobs: [{ client_reference, type, metadata?, worker_id?, worker_group? }], max_active_jobs?: int }` | Submit up to 1,000 jobs with a bounded admission window. | API key or API roles |
+| `POST /api/jobs/batches` | Body `{ jobs: [{ client_reference, type, metadata?, worker_id?, worker_group? }], max_active_jobs?: int }` | Submit up to 1,000 jobs with a bounded admission window. Optional UUID `Idempotency-Key`. | API key or API roles |
 | `GET /api/jobs/batches/{batch_id}` | Path `{batch_id}` | Get the complete batch snapshot. | API key or API roles |
 | `GET /api/jobs/batches/{batch_id}/events` | Path `{batch_id}` | Stream an initial snapshot and changed items over SSE. | API key or API roles |
 | `POST /api/jobs/batches/{batch_id}/cancel` | Path `{batch_id}` | Cancel pending and unfinished items. | API key or API roles |

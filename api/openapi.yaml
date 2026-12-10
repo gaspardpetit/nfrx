@@ -381,6 +381,13 @@ paths:
     post:
       security: [ { BearerAuth: [] } ]
       summary: Submit a bounded batch of ordinary Jobs API jobs
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          schema:
+            type: string
+            format: uuid
+          description: Reuse the UUID with the same bearer credential and exact body to recover the existing batch.
       requestBody:
         required: true
         content:
@@ -396,6 +403,8 @@ paths:
                 $ref: '#/components/schemas/JobBatchView'
         '400':
           description: Invalid batch descriptors or admission window
+        '409':
+          description: The same idempotency key was used for a different request body
         '413':
           description: Batch descriptors exceed the request body limit
         '503':

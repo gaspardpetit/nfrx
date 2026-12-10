@@ -49,6 +49,7 @@ type Registry struct {
 	stats         jobStats
 	typeStats     map[string]*jobStats
 	batches       map[string]*jobBatch
+	batchRequests map[batchRequestKey]*jobBatch
 }
 
 type Job struct {
@@ -217,6 +218,7 @@ type JobTypeSummary struct {
 }
 
 type StateView struct {
+	Batches BatchState           `json:"batches"`
 	Types   []JobTypeSummary     `json:"types"`
 	Summary JobsSummary          `json:"summary"`
 	Workers []WorkerActivityView `json:"workers"`
@@ -236,6 +238,7 @@ func NewRegistry(tr *transfer.Registry, sseCloseDelay time.Duration, clientTTL t
 		workers:       make(map[string]*WorkerActivity),
 		typeStats:     make(map[string]*jobStats),
 		batches:       make(map[string]*jobBatch),
+		batchRequests: make(map[batchRequestKey]*jobBatch),
 	}
 }
 
@@ -1051,6 +1054,7 @@ func (r *Registry) StateSnapshot() StateView {
 	unrestrictedWorkers := 0
 
 	state := StateView{
+		Batches: r.batchStateLocked(),
 		Workers: make([]WorkerActivityView, 0, len(r.workers)),
 		Jobs:    make([]JobView, 0, minInt(len(r.jobs), maxStateJobs)),
 	}
@@ -1208,6 +1212,20 @@ func (r *Registry) StateHTML() string {
       <tbody><tr class="jobs-summary"></tr></tbody>
     </table>
   </div>
+  <h3 id="jobs-batches-title">Batches</h3>
+  <p class="muted jobs-batch-summary"></p>
+  <div class="table-scroll jobs-worker-scroll jobs-queue" tabindex="0" role="region" aria-labelledby="jobs-batches-title">
+    <table class="overview-table">
+      <thead><tr>
+        <th scope="col">Batch</th><th scope="col">Status</th><th scope="col">Progress</th>
+        <th scope="col" class="numeric">Pending</th><th scope="col" class="numeric">Admitted</th>
+        <th scope="col" class="numeric">Completed</th><th scope="col" class="numeric">Failed</th>
+        <th scope="col" class="numeric">Canceled</th>
+      </tr></thead>
+      <tbody class="jobs-batches"></tbody>
+    </table>
+    <p class="empty jobs-batches-empty" hidden>No batches retained.</p>
+  </div>
   <h3 id="jobs-worker-title">Workers</h3>
   <div class="table-scroll jobs-worker-scroll" tabindex="0" role="region" aria-labelledby="jobs-worker-title">
     <table class="overview-table">
@@ -1226,6 +1244,9 @@ func (r *Registry) StateHTML() string {
     const workers = root.querySelector('.jobs-workers');
     const types = root.querySelector('.jobs-types');
     const typesEmpty = root.querySelector('.jobs-types-empty');
+    const batches = root.querySelector('.jobs-batches');
+    const batchSummary = root.querySelector('.jobs-batch-summary');
+    const batchesEmpty = root.querySelector('.jobs-batches-empty');
     const empty = root.querySelector('.jobs-empty');
     const number = new Intl.NumberFormat();
     function duration(ms) {
@@ -1267,6 +1288,24 @@ func (r *Registry) StateHTML() string {
       }
       types.replaceChildren(typeRows);
       typesEmpty.hidden = types.children.length > 0;
+      const batchState = state.batches || {};
+      batchSummary.textContent = number.format(batchState.running || 0) + ' running · ' +
+        number.format(batchState.completed || 0) + ' finished · ' + number.format(batchState.canceled || 0) + ' canceled';
+      const batchRows = document.createDocumentFragment();
+      for (const batch of batchState.recent || []) {
+        const row = document.createElement('tr');
+        const label = cell(row, batch.batch_id, 'name', true);
+        label.title = new Date(batch.created_at).toLocaleString();
+        cell(row, batch.status[0].toUpperCase() + batch.status.slice(1));
+        const terminal = batch.completed + batch.failed + batch.canceled;
+        cell(row, number.format(terminal) + ' / ' + number.format(batch.total));
+        cell(row, number.format(batch.pending), 'numeric');
+        cell(row, number.format(batch.active) + ' / ' + number.format(batch.max_active_jobs), 'numeric');
+        for (const value of [batch.completed, batch.failed, batch.canceled]) cell(row, number.format(value), 'numeric');
+        batchRows.append(row);
+      }
+      batches.replaceChildren(batchRows);
+      batchesEmpty.hidden = batches.children.length > 0;
       const rows = document.createDocumentFragment();
       for (const worker of state.workers || []) {
         const row = document.createElement('tr');

@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/oapi-codegen/runtime"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 // ServerInterface represents all server handlers.
@@ -19,7 +20,7 @@ type ServerInterface interface {
 	PostApiJobs(w http.ResponseWriter, r *http.Request)
 	// Submit a bounded batch of ordinary Jobs API jobs
 	// (POST /api/jobs/batches)
-	PostApiJobsBatches(w http.ResponseWriter, r *http.Request)
+	PostApiJobsBatches(w http.ResponseWriter, r *http.Request, params PostApiJobsBatchesParams)
 	// Get a complete batch snapshot
 	// (GET /api/jobs/batches/{batch_id})
 	GetApiJobsBatchesBatchId(w http.ResponseWriter, r *http.Request, batchId string)
@@ -91,7 +92,7 @@ func (_ Unimplemented) PostApiJobs(w http.ResponseWriter, r *http.Request) {
 
 // Submit a bounded batch of ordinary Jobs API jobs
 // (POST /api/jobs/batches)
-func (_ Unimplemented) PostApiJobsBatches(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) PostApiJobsBatches(w http.ResponseWriter, r *http.Request, params PostApiJobsBatchesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -239,10 +240,36 @@ func (siw *ServerInterfaceWrapper) PostApiJobs(w http.ResponseWriter, r *http.Re
 func (siw *ServerInterfaceWrapper) PostApiJobsBatches(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
+	var err error
+
 	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PostApiJobsBatchesParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey openapi_types.UUID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithLocation("simple", false, "Idempotency-Key", runtime.ParamLocationHeader, valueList[0], &IdempotencyKey)
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PostApiJobsBatches(w, r)
+		siw.Handler.PostApiJobsBatches(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {

@@ -169,6 +169,12 @@ type TransferRequestResponse struct {
 	WriterUrl  *string                 `json:"writer_url,omitempty"`
 }
 
+// PostApiJobsBatchesParams defines parameters for PostApiJobsBatches.
+type PostApiJobsBatchesParams struct {
+	// IdempotencyKey Reuse the UUID with the same bearer credential and exact body to recover the existing batch.
+	IdempotencyKey *openapi_types.UUID `json:"Idempotency-Key,omitempty"`
+}
+
 // PostApiJobsBatchesBatchIdInputParams defines parameters for PostApiJobsBatchesBatchIdInput.
 type PostApiJobsBatchesBatchIdInputParams struct {
 	// StreamId Client-generated session UUID shared by the input and output streams.

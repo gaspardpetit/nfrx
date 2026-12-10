@@ -207,3 +207,55 @@ func TestJobBatchRejectsInvalidDescriptors(t *testing.T) {
 	}
 	batchTestRequest[map[string]string](t, router, http.MethodPost, "/jobs/batches", strings.Repeat(" ", maxBatchBody+1), http.StatusRequestEntityTooLarge)
 }
+
+func TestBatchIdempotencyAndState(t *testing.T) {
+	reg, router := batchTestRouter(t, 0)
+	key := "bfbe85c6-9252-48d4-96fa-7ebbf6eb1421"
+	body := `{"max_active_jobs":1,"jobs":[{"type":"ocr.extract","client_reference":"sensitive-reference","metadata":{"note":"sensitive-metadata"}},{"type":"ocr.extract","client_reference":"other"}]}`
+	request := func(credential, payload string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/jobs/batches", strings.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer "+credential)
+		req.Header.Set("Idempotency-Key", key)
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, req)
+		return recorder
+	}
+	const callers = 8
+	responses := make(chan *httptest.ResponseRecorder, callers)
+	for range callers {
+		go func() { responses <- request("credential-a", body) }()
+	}
+	var id string
+	for range callers {
+		response := <-responses
+		var view batchView
+		if response.Code != http.StatusAccepted || json.Unmarshal(response.Body.Bytes(), &view) != nil {
+			t.Fatalf("unexpected retry: %d %s", response.Code, response.Body)
+		}
+		if id == "" {
+			id = view.ID
+		}
+		if view.ID != id {
+			t.Fatalf("same key created multiple batches: %q and %q", id, view.ID)
+		}
+	}
+	if response := request("credential-a", body+" "); response.Code != http.StatusConflict {
+		t.Fatalf("different body did not conflict: %d %s", response.Code, response.Body)
+	}
+	if response := request("credential-b", body); response.Code != http.StatusAccepted || strings.Contains(response.Body.String(), id) {
+		t.Fatalf("another credential shared the idempotency scope: %d %s", response.Code, response.Body)
+	}
+	state := reg.StateSnapshot().Batches
+	if state.Running != 2 || state.Pending != 2 || state.Active != 2 || len(state.Recent) != 2 {
+		t.Fatalf("unexpected batch state: %+v", state)
+	}
+	serialized, err := json.Marshal(state)
+	if err != nil || strings.Contains(string(serialized), "sensitive") {
+		t.Fatalf("batch state disclosed descriptor content: %s, %v", serialized, err)
+	}
+	batchTestRequest[batchView](t, router, http.MethodPost, "/jobs/batches/"+id+"/cancel", "", http.StatusOK)
+	if response := request("credential-a", body); response.Code != http.StatusAccepted ||
+		!strings.Contains(response.Body.String(), id) || !strings.Contains(response.Body.String(), `"status":"canceled"`) {
+		t.Fatalf("canceling did not retain the retry key and state: %d %s", response.Code, response.Body)
+	}
+}

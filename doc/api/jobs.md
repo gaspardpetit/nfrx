@@ -515,6 +515,13 @@ descriptor needs a unique `client_reference` within the batch. The broker accept
 jobs both count toward the window. When a job becomes terminal, the next
 descriptor is admitted. Worker claims and affinity rules apply as usual.
 
+For safe submission retries, send a client-generated UUID in the
+`Idempotency-Key` header. Retrying with the same bearer credential and identical
+request body returns the existing batch and its current snapshot. Reusing the
+key with a different body returns `409`. When there is no bearer credential,
+use a randomly generated UUID unique to the client request. Keys expire with
+their retained batch and do not survive broker restarts.
+
 - `GET /api/jobs/batches/{batch_id}` returns all items and the batch counts.
 - `GET /api/jobs/batches/{batch_id}/events` opens one SSE stream for the batch.
   A `snapshot` event contains all items. Later `update` events contain the current
@@ -543,6 +550,9 @@ watcher disconnects, or none connects after submission, the batch expires after
 `JOBS_CLIENT_TTL`. Reconnect within that grace period to resume. A terminal batch
 and its jobs remain available for one hour. The broker holds up to 64 batches
 in memory, including retained terminal batches. A restart clears them.
+In `/api/state` and its SSE stream, `plugins.jobs.batches` reports batch and job
+counts plus per-batch progress for active and recent batches. The Jobs
+dashboard shows those counts in a Batches table.
 
 ### Resumable batch transfers
 

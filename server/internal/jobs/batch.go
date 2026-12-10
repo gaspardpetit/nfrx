@@ -2,15 +2,19 @@ package jobs
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
+	"github.com/gaspardpetit/nfrx/sdk/base/auth"
 )
 
 const (
@@ -23,6 +27,11 @@ const (
 	batchRetention     = time.Hour
 	maxClientReference = 256
 )
+
+type batchRequestKey struct {
+	credential [sha256.Size]byte
+	id         uuid.UUID
+}
 
 type batchDescriptor struct {
 	CreateJobRequest
@@ -44,6 +53,9 @@ type batchItem struct {
 // admitted, nonterminal jobs, including entries waiting for a worker claim.
 type jobBatch struct {
 	id          string
+	createdAt   time.Time
+	requestKey  batchRequestKey
+	requestHash [sha256.Size]byte
 	items       []batchItem
 	context     context.Context
 	window      int
@@ -91,7 +103,17 @@ type batchView struct {
 }
 
 func (r *Registry) handleCreateBatch(w http.ResponseWriter, req *http.Request) {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, req.Body, maxBatchBody))
+	var key batchRequestKey
+	if values := req.Header.Values("Idempotency-Key"); len(values) > 0 {
+		id, err := uuid.Parse(values[0])
+		if len(values) != 1 || err != nil || id == uuid.Nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_idempotency_key"})
+			return
+		}
+		key = batchRequestKey{credential: sha256.Sum256([]byte(auth.ExtractBearer(req))), id: id}
+	}
+	hash := sha256.New()
+	decoder := json.NewDecoder(io.TeeReader(http.MaxBytesReader(w, req.Body, maxBatchBody), hash))
 	decoder.DisallowUnknownFields()
 	var body createBatchRequest
 	err := decoder.Decode(&body)
@@ -125,7 +147,7 @@ func (r *Registry) handleCreateBatch(w http.ResponseWriter, req *http.Request) {
 	}
 	seen := make(map[string]bool, len(body.Jobs))
 	batch := &jobBatch{
-		id: uuid.NewString(), window: window, context: context.WithoutCancel(req.Context()),
+		id: uuid.NewString(), createdAt: time.Now().UTC(), window: window, context: context.WithoutCancel(req.Context()),
 		items: make([]batchItem, len(body.Jobs)), revision: 1, changed: make(chan struct{}),
 	}
 	for index, descriptor := range body.Jobs {
@@ -140,12 +162,30 @@ func (r *Registry) handleCreateBatch(w http.ResponseWriter, req *http.Request) {
 	}
 
 	r.mu.Lock()
+	if key.id != uuid.Nil {
+		batch.requestKey = key
+		batch.requestHash = [sha256.Size]byte(hash.Sum(nil))
+		if prior := r.batchRequests[key]; prior != nil {
+			if prior.requestHash != batch.requestHash {
+				r.mu.Unlock()
+				writeJSON(w, http.StatusConflict, map[string]string{"error": "idempotency_key_conflict"})
+				return
+			}
+			view := r.batchViewLocked(prior, 0)
+			r.mu.Unlock()
+			writeJSON(w, http.StatusAccepted, view)
+			return
+		}
+	}
 	if len(r.batches) >= maxBatches {
 		r.mu.Unlock()
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "batch_capacity_reached"})
 		return
 	}
 	r.batches[batch.id] = batch
+	if key.id != uuid.Nil {
+		r.batchRequests[key] = batch
+	}
 	r.admitBatchJobsLocked(batch)
 	r.startBatchIdleTimerLocked(batch)
 	view := r.batchViewLocked(batch, 0)
@@ -376,6 +416,7 @@ func (r *Registry) retainFinishedBatchLocked(batch *jobBatch) {
 			batch.streams.stop()
 		}
 		delete(r.batches, batch.id)
+		delete(r.batchRequests, batch.requestKey)
 		for _, item := range batch.items[:batch.next] {
 			delete(r.jobs, item.jobID)
 		}
@@ -408,4 +449,62 @@ func (r *Registry) batchViewLocked(batch *jobBatch, since uint64) batchView {
 		view.Items = append(view.Items, entry)
 	}
 	return view
+}
+
+// BatchState contains progress counters without job descriptors or transfer capabilities.
+type BatchState struct {
+	Running   int             `json:"running"`
+	Completed int             `json:"completed"`
+	Canceled  int             `json:"canceled"`
+	Pending   int             `json:"pending_items"`
+	Active    int             `json:"active_items"`
+	Recent    []BatchProgress `json:"recent"`
+}
+
+type BatchProgress struct {
+	ID            string    `json:"batch_id"`
+	Status        string    `json:"status"`
+	CreatedAt     time.Time `json:"created_at"`
+	Total         int       `json:"total"`
+	MaxActiveJobs int       `json:"max_active_jobs"`
+	Pending       int       `json:"pending"`
+	Active        int       `json:"active"`
+	Completed     int       `json:"completed"`
+	Failed        int       `json:"failed"`
+	Canceled      int       `json:"canceled"`
+}
+
+func (r *Registry) batchStateLocked() BatchState {
+	state := BatchState{Recent: make([]BatchProgress, 0, len(r.batches))}
+	for _, batch := range r.batches {
+		status := batch.status()
+		switch status {
+		case StatusRunning:
+			state.Running++
+		case StatusCompleted:
+			state.Completed++
+		case StatusCanceled:
+			state.Canceled++
+		}
+		state.Pending += batch.pending()
+		state.Active += batch.active
+		state.Recent = append(state.Recent, BatchProgress{
+			ID: batch.id, Status: status, CreatedAt: batch.createdAt,
+			Total: len(batch.items), MaxActiveJobs: batch.window, Pending: batch.pending(), Active: batch.active,
+			Completed: batch.completed, Failed: batch.failed, Canceled: batch.canceled,
+		})
+	}
+	sort.Slice(state.Recent, func(i, j int) bool {
+		a, b := state.Recent[i], state.Recent[j]
+		if (a.Status == StatusRunning) != (b.Status == StatusRunning) {
+			return a.Status == StatusRunning
+		}
+		if a.CreatedAt.Equal(b.CreatedAt) {
+			return a.ID < b.ID
+		}
+		return a.CreatedAt.After(b.CreatedAt)
+	})
+	// Show all active batches and at least the twelve newest records.
+	state.Recent = state.Recent[:min(len(state.Recent), max(state.Running, maxStateJobs))]
+	return state
 }
