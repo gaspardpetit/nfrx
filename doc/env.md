@@ -34,7 +34,7 @@ The server optionally reads settings from a YAML config file. Defaults:
 | `JOBS_CLIENT_TTL` | `jobs_client_ttl` | client inactivity TTL for jobs when no SSE client is connected (0 disables) | `30s` | `--jobs-client-ttl` |
 | `ALLOWED_ORIGINS` | — | comma separated list of allowed CORS origins | unset (deny all) | `--allowed-origins` |
 | `REDIS_ADDR` | `redis_addr` | Redis connection URL for server state (e.g. `redis://:pass@host:6379/0`, `redis-sentinel://host:26379/mymaster`) | unset | `--redis-addr` |
-| `PLUGINS` | `plugins` | comma separated list of plugins to enable (use `*` for all) | `*` | `--plugins` |
+| `PLUGINS` | `plugins` | comma separated list of plugins to enable (`llm`, `mcp`, `asr`, or `*` for all) | `*` | `--plugins` |
 | `BROKER_MAX_REQ_BYTES` | — | maximum MCP request size in bytes | `10485760` | — |
 | `BROKER_MAX_RESP_BYTES` | — | maximum MCP response size in bytes | `10485760` | — |
 | `BROKER_WS_HEARTBEAT_MS` | — | MCP WebSocket heartbeat interval in milliseconds | `15000` | — |

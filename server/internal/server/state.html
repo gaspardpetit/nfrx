@@ -119,8 +119,7 @@ button:disabled { opacity: .55; cursor: default; }
   .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filters { width: 100%; }
 }
-.asr-workers,
-.docling-workers {
+.asr-workers {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 1rem;
@@ -414,7 +413,7 @@ button:disabled { opacity: .55; cursor: default; }
 <script>
 const byId = id => document.getElementById(id);
 const number = new Intl.NumberFormat();
-const names = {llm: 'Inference', jobs: 'Jobs', mcp: 'MCP', asr: 'ASR', docling: 'Document conversion', server: 'Broker'};
+const names = {llm: 'Inference', jobs: 'Jobs', mcp: 'MCP', asr: 'ASR', server: 'Broker'};
 const renderers = Object.create(null);
 const panels = new Map();
 let descriptors = {};
