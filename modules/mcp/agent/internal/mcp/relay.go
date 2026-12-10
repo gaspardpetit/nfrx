@@ -29,6 +29,7 @@ type RelayClient struct {
 	mu             sync.Mutex
 	cancels        map[string]context.CancelFunc
 	streamPref     *streamPref
+	stdio          *stdioProvider
 }
 
 // NewRelayClient creates a new relay client with a standalone streaming preference.
@@ -116,7 +117,6 @@ func (r *RelayClient) handleRPC(ctx context.Context, f mcpc.Frame) {
 		Str("sid", f.SID).
 		Str("method", env.Method).
 		Int("req_bytes", len(f.Payload)).
-		Str("body", summarizeBody(f.Payload, 512)).
 		Msg("relay forwarding rpc to provider")
 	resp, err := r.callProvider(rpcCtx, f.Payload, env.ID, env.Method)
 	if rpcCtx.Err() != nil {
@@ -127,7 +127,7 @@ func (r *RelayClient) handleRPC(ctx context.Context, f mcpc.Frame) {
 		logx.Log.Error().Err(err).Str("sid", f.SID).Msg("relay provider call failed")
 		errObj := map[string]any{
 			"jsonrpc": "2.0",
-			"id":      nil,
+			"id":      env.ID,
 			"error": map[string]any{
 				"code":    -32000,
 				"message": "Provider error",
@@ -155,6 +155,9 @@ func (r *RelayClient) send(ctx context.Context, f mcpc.Frame) error {
 }
 
 func (r *RelayClient) callProvider(ctx context.Context, reqPayload []byte, reqID any, method string) ([]byte, error) {
+	if r.stdio != nil {
+		return r.stdio.call(ctx, reqPayload)
+	}
 	for attempt := 0; attempt < 2; attempt++ {
 		allowStreaming := r.streamPref != nil && r.streamPref.Allow()
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.providerURL, bytes.NewReader(reqPayload))

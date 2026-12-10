@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -58,6 +60,11 @@ func newTransportConnector(t transport.Interface, maxInFlight int) *transportCon
 func (c *transportConnector) Start(ctx context.Context) error {
 	if err := c.t.Start(ctx); err != nil {
 		return err
+	}
+	if stdio, ok := c.t.(*transport.Stdio); ok && stdio.Stderr() != nil {
+		go func(stderr io.Reader) {
+			_, _ = io.Copy(io.Discard, stderr)
+		}(stdio.Stderr())
 	}
 	type connectionLostSetter interface{ SetConnectionLostHandler(func(error)) }
 	if setter, ok := c.t.(connectionLostSetter); ok {
@@ -145,6 +152,11 @@ func (c *transportConnector) Transport() transport.Interface       { return c.t 
 
 // Constructors for specific transports
 
+// NewStdioConnector creates a local subprocess transport.
+func NewStdioConnector(cfg StdioConfig) (Connector, error) {
+	return newStdioConnector(Config{Stdio: cfg})
+}
+
 func newStdioConnector(cfg Config) (*transportConnector, error) {
 	if cfg.Stdio.Command == "" {
 		return nil, fmt.Errorf("stdio command not configured")
@@ -155,8 +167,14 @@ func newStdioConnector(cfg Config) (*transportConnector, error) {
 		}
 		logx.Log.Warn().Str("command", cfg.Stdio.Command).Msg("allowing relative stdio command path")
 	}
-	env := buildEnv(cfg.Stdio.Env)
-	t := transport.NewStdio(cfg.Stdio.Command, env, cfg.Stdio.Args...)
+	env := buildEnv(append([]string{"HOME", "PATH", "TMPDIR", "USER", "LANG"}, cfg.Stdio.Env...))
+	t := transport.NewStdioWithOptions(cfg.Stdio.Command, env, cfg.Stdio.Args,
+		transport.WithCommandFunc(func(ctx context.Context, name string, env, args []string) (*exec.Cmd, error) {
+			cmd := exec.CommandContext(ctx, name, args...)
+			cmd.Env = env
+			cmd.Dir = cfg.Stdio.WorkDir
+			return cmd, nil
+		}))
 	return newTransportConnector(t, cfg.MaxInFlight), nil
 }
 

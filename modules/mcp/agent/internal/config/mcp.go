@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gaspardpetit/nfrx/modules/mcp/agent/internal/mcpclient"
 	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
 
@@ -20,6 +21,7 @@ type MCPConfig struct {
 	ClientID           string
 	ClientName         string
 	ProviderURL        string
+	Stdio              mcpclient.StdioConfig `yaml:"stdio"`
 	AuthToken          string
 	MetricsAddr        string
 	RequestTimeout     time.Duration
@@ -40,6 +42,7 @@ func (c *MCPConfig) BindFlags() {
 	c.ServerURL = commoncfg.GetEnv("SERVER_URL", "ws://localhost:8080/api/mcp/connect")
 	c.ClientKey = commoncfg.GetEnv("CLIENT_KEY", "")
 	c.ProviderURL = commoncfg.GetEnv("PROVIDER_URL", "http://127.0.0.1:7777/")
+	c.Stdio.Command = commoncfg.GetEnv("MCP_STDIO_COMMAND", "")
 	c.AuthToken = commoncfg.GetEnv("AUTH_TOKEN", "")
 	mp := commoncfg.GetEnv("METRICS_PORT", "")
 	if mp != "" && !strings.Contains(mp, ":") {
@@ -71,6 +74,7 @@ func (c *MCPConfig) BindFlags() {
 	flag.StringVar(&c.ServerURL, "server-url", c.ServerURL, "broker WebSocket URL (e.g. ws://localhost:8080/api/mcp/connect)")
 	flag.StringVar(&c.ClientKey, "client-key", c.ClientKey, "shared secret for authenticating with the server")
 	flag.StringVar(&c.ProviderURL, "provider-url", c.ProviderURL, "MCP provider URL")
+	flag.StringVar(&c.Stdio.Command, "mcp-stdio-command", c.Stdio.Command, "absolute command for the stdio MCP upstream")
 	flag.StringVar(&c.AuthToken, "auth-token", c.AuthToken, "authorization token for broker requests")
 	flag.StringVar(&c.MetricsAddr, "metrics-port", c.MetricsAddr, "Prometheus metrics listen address or port (disabled when empty; e.g. 127.0.0.1:9090 or 9090)")
 	flag.Func("request-timeout", "request timeout in seconds for provider responses", func(v string) error {

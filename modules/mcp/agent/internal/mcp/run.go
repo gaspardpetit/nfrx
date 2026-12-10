@@ -73,15 +73,20 @@ func Run(ctx context.Context, cfg aconfig.MCPConfig) error {
 		childCtx, cancel := context.WithCancel(runCtx)
 		defer cancel()
 		streamPref := newStreamPref(cfg.AllowHTTPStreaming)
-		go monitorProvider(childCtx, cfg.ProviderURL, cfg.Reconnect, streamPref)
-
 		relay := newRelayClientWithPref(conn, cfg.ProviderURL, cfg.AuthToken, cfg.RequestTimeout, streamPref)
-		if err := relay.Run(childCtx); err != nil {
-			_ = conn.Close(websocket.StatusInternalError, "closing")
-			return err
+		if cfg.Stdio.Command != "" {
+			provider := &stdioProvider{ctx: childCtx, config: cfg.Stdio}
+			defer func() {
+				cancel()
+				provider.close()
+			}()
+			relay.stdio = provider
+		} else {
+			go monitorProvider(childCtx, cfg.ProviderURL, cfg.Reconnect, streamPref)
 		}
-		_ = conn.Close(websocket.StatusNormalClosure, "closing")
-		return nil
+		err = relay.Run(childCtx)
+		_ = conn.Close(websocket.StatusInternalError, "closing")
+		return err
 	})
 }
 
