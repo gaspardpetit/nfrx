@@ -1,4 +1,26 @@
-nfrx (0.10.0-1ubuntu1) UNRELEASED; urgency=medium
+nfrx (0.10.1-1ubuntu1) UNRELEASED; urgency=medium
+
+  * Release: v0.10.1 —
+    https://github.com/gaspardpetit/nfrx/releases/tag/v0.10.1
+  * ## What's Changed
+  * * Simplify the nfrx state dashboard by @gaspardpetit in
+    https://github.com/gaspardpetit/nfrx/pull/277
+  * * Add operator request logs and per-service dashboard summaries by
+    @gaspardpetit in https://github.com/gaspardpetit/nfrx/pull/278
+  * * Remove standalone Docling integration by @gaspardpetit in
+    https://github.com/gaspardpetit/nfrx/pull/279
+  * * Add resumable Jobs batches and a .NET OCR batch client by
+    @gaspardpetit in https://github.com/gaspardpetit/nfrx/pull/280
+  * * Support inference over resumable Jobs batches by @gaspardpetit in
+    https://github.com/gaspardpetit/nfrx/pull/281
+  *
+  *
+  * **Full Changelog**:
+    https://github.com/gaspardpetit/nfrx/compare/v0.10.0...v0.10.1
+
+ -- CI <ci@example.invalid>  Thu, 10 Dec 2026 06:07:54 +0000
+
+nfrx (0.10.1-1) unstable; urgency=medium
 
   * Release: v0.10.0 —
     https://github.com/gaspardpetit/nfrx/releases/tag/v0.10.0
@@ -19,8 +41,9 @@ nfrx (0.10.0-1ubuntu1) UNRELEASED; urgency=medium
   *
   * **Full Changelog**:
     https://github.com/gaspardpetit/nfrx/compare/v0.9.7...v0.10.0
+  *
 
- -- CI <ci@example.invalid>  Thu, 10 Dec 2026 02:36:30 +0000
+ -- CI <ci@example.invalid>  Thu, 10 Dec 2026 06:07:54 +0000
 
 nfrx (0.10.0-1) unstable; urgency=medium
 
