@@ -428,3 +428,32 @@ func TestPromptAffinityPreferenceRespectsScoreAndCapacity(t *testing.T) {
 	reg.UpdateLabels(preferred.ID, []string{"another-model"})
 	assertPick("other", "")
 }
+
+func TestGenerationAndRegistryShareInFlightCounter(t *testing.T) {
+	reg := NewRegistry()
+	w := &Worker{
+		ID: "worker", MaxConcurrency: 2,
+		Send: make(chan interface{}, 1), Jobs: make(map[string]chan interface{}),
+	}
+	reg.Add(w)
+	var tasks sync.WaitGroup
+	tasks.Go(func() {
+		for range 1000 {
+			reg.IncInFlight(w.ID)
+			reg.DecInFlight(w.ID)
+		}
+	})
+	for range 1000 {
+		if !w.TryDispatchJob("generation", make(chan interface{}), struct{}{}) {
+			t.Error("generation dispatch lost an available slot")
+			break
+		}
+		<-w.Send
+		w.RemoveJob("generation")
+		w.ReleaseJobSlot()
+	}
+	tasks.Wait()
+	if got := w.InFlightValue(); got != 0 {
+		t.Fatalf("in-flight count = %d, want 0", got)
+	}
+}

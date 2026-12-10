@@ -193,18 +193,21 @@ func (r *Registry) WorkersForLabel(model string) []*Worker {
 }
 
 func (r *Registry) IncInFlight(id string) {
-	r.mu.Lock()
-	if w, ok := r.workers[id]; ok {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if w := r.workers[id]; w != nil {
+		w.mu.Lock()
 		w.InFlight++
+		w.mu.Unlock()
 	}
-	r.mu.Unlock()
 }
+
 func (r *Registry) DecInFlight(id string) {
-	r.mu.Lock()
-	if w, ok := r.workers[id]; ok && w.InFlight > 0 {
-		w.InFlight--
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if w := r.workers[id]; w != nil {
+		w.ReleaseJobSlot()
 	}
-	r.mu.Unlock()
 }
 
 // Snapshot returns a point-in-time slice of worker pointers.

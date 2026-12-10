@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -30,8 +29,7 @@ func TestStdioProviderDrainsStderr(t *testing.T) {
 func TestStdioProviderRecoversFromBlockedWrite(t *testing.T) {
 	p := testStdioProvider(t, "blocked")
 	init := []byte(`{"id":1,"method":"initialize"}`)
-	first, err := p.call(t.Context(), init)
-	if err != nil {
+	if _, err := p.call(t.Context(), init); err != nil {
 		t.Fatal(err)
 	}
 
@@ -51,14 +49,22 @@ func TestStdioProviderRecoversFromBlockedWrite(t *testing.T) {
 		t.Fatal("blocked subprocess write survived the request deadline")
 	}
 
+	// Replacement children answer ordinary RPCs. The original child stopped
+	// reading after initialization, so it cannot answer this request.
+	p.config.Args[len(p.config.Args)-1] = "stderr"
 	nextCtx, stop := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stop()
-	second, err := p.call(nextCtx, init)
+	response, err := p.call(nextCtx, []byte(`{"id":3,"method":"tools/list"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Equal(first, second) {
-		t.Fatal("expected a newly initialized child with a different process ID")
+	var reply struct {
+		Result struct {
+			Tools []protocol.Tool
+		}
+	}
+	if err := json.Unmarshal(response, &reply); err != nil || reply.Result.Tools == nil {
+		t.Fatalf("replacement tools/list returned %q, %v", response, err)
 	}
 }
 
@@ -104,8 +110,7 @@ func TestStdioChild(t *testing.T) {
 		}
 		result := `{"tools":[]}`
 		if req.Method == "initialize" {
-			result = fmt.Sprintf(`{"protocolVersion":%q,"capabilities":{},"serverInfo":{"name":"test","version":%q}}`,
-				protocol.LATEST_PROTOCOL_VERSION, strconv.Itoa(os.Getpid()))
+			result = fmt.Sprintf(`{"protocolVersion":%q,"capabilities":{},"serverInfo":{"name":"test","version":"1"}}`, protocol.LATEST_PROTOCOL_VERSION)
 		}
 		if _, err := fmt.Fprintf(os.Stdout, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":%s}\n", req.ID, result); err != nil {
 			os.Exit(1)
