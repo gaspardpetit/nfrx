@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -60,11 +59,6 @@ func newTransportConnector(t transport.Interface, maxInFlight int) *transportCon
 func (c *transportConnector) Start(ctx context.Context) error {
 	if err := c.t.Start(ctx); err != nil {
 		return err
-	}
-	if stdio, ok := c.t.(*transport.Stdio); ok && stdio.Stderr() != nil {
-		go func(stderr io.Reader) {
-			_, _ = io.Copy(io.Discard, stderr)
-		}(stdio.Stderr())
 	}
 	type connectionLostSetter interface{ SetConnectionLostHandler(func(error)) }
 	if setter, ok := c.t.(connectionLostSetter); ok {
@@ -190,7 +184,7 @@ func newHTTPConnector(cfg Config) (*transportConnector, error) {
 	client := &http.Client{Timeout: cfg.HTTP.Timeout, Transport: &http.Transport{MaxIdleConns: 100, MaxIdleConnsPerHost: 10, IdleConnTimeout: 90 * time.Second, TLSClientConfig: tlsCfg}}
 	opts := []transport.StreamableHTTPCOption{transport.WithHTTPBasicClient(client), transport.WithHTTPTimeout(cfg.HTTP.Timeout)}
 	if cfg.HTTP.EnablePush {
-		opts = append(opts, transport.WithContinuousListening())
+		opts = append(opts, transport.WithContinuousListening()) //nolint:staticcheck // EnablePush explicitly requests the legacy GET stream.
 	}
 	t, err := transport.NewStreamableHTTP(cfg.HTTP.URL, opts...)
 	if err != nil {
@@ -220,7 +214,7 @@ func newOAuthHTTPConnector(cfg Config) (*transportConnector, error) {
 		TokenStore:            cfg.OAuth.TokenStore,
 	})}
 	if cfg.HTTP.EnablePush {
-		opts = append(opts, transport.WithContinuousListening())
+		opts = append(opts, transport.WithContinuousListening()) //nolint:staticcheck // EnablePush explicitly requests the legacy GET stream.
 	}
 	t, err := transport.NewStreamableHTTP(cfg.HTTP.URL, opts...)
 	if err != nil {
