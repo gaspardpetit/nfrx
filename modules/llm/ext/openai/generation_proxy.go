@@ -73,12 +73,13 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 		tracked := activity.Start(r.Context(), activity.Record{
 			ID: reqID, Operation: spec.operationName, Model: meta.Model, Tier: tier.String(),
 		})
+		var tokensIn, tokensOut uint64
 		outcome, code := activity.Failed, "dispatch_failed"
 		defer func() {
 			if r.Context().Err() != nil && code == "dispatch_failed" {
 				outcome, code = activity.Canceled, ""
 			}
-			tracked.Finish(outcome, code)
+			tracked.FinishWithUsage(outcome, code, tokensIn, tokensOut)
 		}()
 
 		headers := map[string]string{}
@@ -106,7 +107,6 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 		bytesSent := false
 		success := false
 		var errMsg string
-		var tokensIn, tokensOut uint64
 		var sseBuf string
 		var bodyBuf []byte
 		var upstreamStatus int

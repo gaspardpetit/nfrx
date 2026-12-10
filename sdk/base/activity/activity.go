@@ -31,20 +31,26 @@ const (
 	retention          = 24 * time.Hour
 )
 
+type TokenUsage struct {
+	Input  uint64 `json:"input"`
+	Output uint64 `json:"output"`
+}
+
 type Record struct {
-	ID           string     `json:"id"`
-	Operation    string     `json:"operation"`
-	Model        string     `json:"model,omitempty"`
-	Tier         string     `json:"tier,omitempty"`
-	UserID       string     `json:"user_id,omitempty"`
-	ClientIP     string     `json:"client_ip,omitempty"`
-	Status       Status     `json:"status"`
-	WorkerID     string     `json:"worker_id,omitempty"`
-	ReceivedAt   time.Time  `json:"received_at"`
-	QueuedAt     *time.Time `json:"queued_at,omitempty"`
-	ProcessingAt *time.Time `json:"processing_at,omitempty"`
-	FinishedAt   *time.Time `json:"finished_at,omitempty"`
-	ErrorCode    string     `json:"error_code,omitempty"`
+	ID           string      `json:"id"`
+	Operation    string      `json:"operation"`
+	Model        string      `json:"model,omitempty"`
+	Tier         string      `json:"tier,omitempty"`
+	UserID       string      `json:"user_id,omitempty"`
+	ClientIP     string      `json:"client_ip,omitempty"`
+	Status       Status      `json:"status"`
+	WorkerID     string      `json:"worker_id,omitempty"`
+	ReceivedAt   time.Time   `json:"received_at"`
+	QueuedAt     *time.Time  `json:"queued_at,omitempty"`
+	ProcessingAt *time.Time  `json:"processing_at,omitempty"`
+	FinishedAt   *time.Time  `json:"finished_at,omitempty"`
+	TokenUsage   *TokenUsage `json:"token_usage,omitempty"`
+	ErrorCode    string      `json:"error_code,omitempty"`
 }
 
 type Snapshot struct {
@@ -187,6 +193,18 @@ func (r *Request) Set(status Status, workerID string) {
 }
 
 func (r *Request) Finish(status Status, code string) {
+	r.finish(status, code, nil)
+}
+
+func (r *Request) FinishWithUsage(status Status, code string, input, output uint64) {
+	var usage *TokenUsage
+	if input != 0 || output != 0 {
+		usage = &TokenUsage{Input: input, Output: output}
+	}
+	r.finish(status, code, usage)
+}
+
+func (r *Request) finish(status Status, code string, usage *TokenUsage) {
 	if r == nil {
 		return
 	}
@@ -200,6 +218,7 @@ func (r *Request) Finish(status Status, code string) {
 	now := time.Now().UTC()
 	delete(s.active, r.id)
 	record.Status, record.FinishedAt, record.ErrorCode = status, &now, clip(code)
+	record.TokenUsage = usage
 	s.finished.PushFront(record)
 	s.pruneFinished(now)
 	if s.timer == nil {

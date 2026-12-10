@@ -38,14 +38,17 @@ func TestIdentityAndLifecycle(t *testing.T) {
 	}
 	first.Set(Queued, "")
 	first.Set(Processing, "worker")
-	first.Finish(Completed, "")
+	first.FinishWithUsage(Completed, "", 125, 40)
 	second.Finish(Canceled, "")
 	view = store.Snapshot(100, 0)
-	if len(view.Ongoing) != 0 || len(view.Finished) != 2 || view.Finished[0].ID != "second" {
+	if len(view.Ongoing) != 0 || len(view.Finished) != 2 || view.Finished[0].ID != "second" || view.Finished[0].TokenUsage != nil {
 		t.Fatalf("unexpected terminal order: %+v", view)
 	}
 	if got := view.Finished[1]; got.WorkerID != "worker" || got.QueuedAt == nil || got.ProcessingAt == nil || got.FinishedAt == nil || got.Status != Completed {
 		t.Fatalf("unexpected lifecycle: %+v", got)
+	}
+	if usage := view.Finished[1].TokenUsage; usage == nil || usage.Input != 125 || usage.Output != 40 {
+		t.Fatalf("unexpected token usage: %+v", usage)
 	}
 	if page := store.Snapshot(1, 1); len(page.Finished) != 1 || page.Finished[0].ID != "first" || page.FinishedTotal != 2 {
 		t.Fatalf("unexpected second page: %+v", page)
