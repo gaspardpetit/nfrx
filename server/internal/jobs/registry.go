@@ -31,6 +31,7 @@ const (
 	workerActiveWindow = time.Minute
 	workerRetention    = 10 * time.Minute
 	maxStateJobs       = 12
+	maxTrackedJobTypes = 4096
 )
 
 type Registry struct {
@@ -45,6 +46,7 @@ type Registry struct {
 	clientTimers  map[string]*time.Timer
 	workers       map[string]*WorkerActivity
 	stats         jobStats
+	typeStats     map[string]*jobStats
 }
 
 type Job struct {
@@ -193,7 +195,22 @@ type JobsSummary struct {
 	LastCanceledAt        string `json:"last_canceled_at,omitempty"`
 }
 
+type JobTypeSummary struct {
+	Type              string `json:"type"`
+	ActiveWorkers     int    `json:"active_workers"`
+	QueuedJobs        int    `json:"queued_jobs"`
+	ClaimedJobs       int    `json:"claimed_jobs"`
+	RunningJobs       int    `json:"running_jobs"`
+	AwaitingTransfers int    `json:"awaiting_transfers"`
+	CompletedJobs     uint64 `json:"completed_jobs"`
+	FailedJobs        uint64 `json:"failed_jobs"`
+	CanceledJobs      uint64 `json:"canceled_jobs"`
+	AvgQueueWaitMS    int64  `json:"avg_queue_wait_ms"`
+	AvgEndToEndMS     int64  `json:"avg_end_to_end_ms"`
+}
+
 type StateView struct {
+	Types   []JobTypeSummary     `json:"types"`
 	Summary JobsSummary          `json:"summary"`
 	Workers []WorkerActivityView `json:"workers"`
 	Jobs    []JobView            `json:"jobs"`
@@ -210,6 +227,7 @@ func NewRegistry(tr *transfer.Registry, sseCloseDelay time.Duration, clientTTL t
 		clientTTL:     clientTTL,
 		clientTimers:  make(map[string]*time.Timer),
 		workers:       make(map[string]*WorkerActivity),
+		typeStats:     make(map[string]*jobStats),
 	}
 }
 
@@ -878,7 +896,15 @@ func (r *Registry) setJobStatusLocked(job *Job, status string, now time.Time) {
 		job.ClaimedAt = now
 	}
 	if !isTerminalStatus(prev) && isTerminalStatus(status) {
-		r.recordTerminalLocked(job, status, now)
+		r.stats.recordTerminal(job, status, now)
+		stats := r.typeStats[job.Type]
+		if stats == nil && len(r.typeStats) < maxTrackedJobTypes && len(job.Type) <= 1024 {
+			stats = &jobStats{}
+			r.typeStats[job.Type] = stats
+		}
+		if stats != nil {
+			stats.recordTerminal(job, status, now)
+		}
 	}
 	switch status {
 	case StatusClaimed, StatusAwaitingPayload, StatusRunning, StatusAwaitingResult:
@@ -899,35 +925,32 @@ func (r *Registry) setJobStatusLocked(job *Job, status string, now time.Time) {
 	job.UpdatedAt = now
 }
 
-func (r *Registry) recordTerminalLocked(job *Job, status string, now time.Time) {
-	if job == nil {
-		return
-	}
+func (stats *jobStats) recordTerminal(job *Job, status string, now time.Time) {
 	switch status {
 	case StatusCompleted:
-		r.stats.CompletedJobs++
-		r.stats.LastCompletedAt = now
+		stats.CompletedJobs++
+		stats.LastCompletedAt = now
 	case StatusFailed:
-		r.stats.FailedJobs++
-		r.stats.LastFailedAt = now
+		stats.FailedJobs++
+		stats.LastFailedAt = now
 	case StatusCanceled:
-		r.stats.CanceledJobs++
-		r.stats.LastCanceledAt = now
+		stats.CanceledJobs++
+		stats.LastCanceledAt = now
 	default:
 		return
 	}
 	if !job.CreatedAt.IsZero() && !now.Before(job.CreatedAt) {
-		r.stats.EndToEndTotal += now.Sub(job.CreatedAt)
-		r.stats.EndToEndSamples++
+		stats.EndToEndTotal += now.Sub(job.CreatedAt)
+		stats.EndToEndSamples++
 	}
 	if !job.ClaimedAt.IsZero() && !now.Before(job.ClaimedAt) {
-		r.stats.QueueWaitTotal += job.ClaimedAt.Sub(job.CreatedAt)
-		r.stats.QueueWaitSamples++
-		r.stats.ServiceTotal += now.Sub(job.ClaimedAt)
-		r.stats.ServiceSamples++
+		stats.QueueWaitTotal += job.ClaimedAt.Sub(job.CreatedAt)
+		stats.QueueWaitSamples++
+		stats.ServiceTotal += now.Sub(job.ClaimedAt)
+		stats.ServiceSamples++
 	} else if status == StatusCanceled && !job.CreatedAt.IsZero() && !now.Before(job.CreatedAt) {
-		r.stats.QueueWaitTotal += now.Sub(job.CreatedAt)
-		r.stats.QueueWaitSamples++
+		stats.QueueWaitTotal += now.Sub(job.CreatedAt)
+		stats.QueueWaitSamples++
 	}
 }
 
@@ -972,6 +995,23 @@ func (r *Registry) StateSnapshot() StateView {
 	now := time.Now()
 	r.pruneWorkersLocked(now)
 
+	types := make(map[string]*JobTypeSummary)
+	getType := func(name string) *JobTypeSummary {
+		if types[name] == nil {
+			types[name] = &JobTypeSummary{Type: name}
+		}
+		return types[name]
+	}
+	for name, stats := range r.typeStats {
+		row := getType(name)
+		row.CompletedJobs = stats.CompletedJobs
+		row.FailedJobs = stats.FailedJobs
+		row.CanceledJobs = stats.CanceledJobs
+		row.AvgQueueWaitMS = averageDurationMS(stats.QueueWaitTotal, stats.QueueWaitSamples)
+		row.AvgEndToEndMS = averageDurationMS(stats.EndToEndTotal, stats.EndToEndSamples)
+	}
+	unrestrictedWorkers := 0
+
 	state := StateView{
 		Workers: make([]WorkerActivityView, 0, len(r.workers)),
 		Jobs:    make([]JobView, 0, minInt(len(r.jobs), maxStateJobs)),
@@ -998,6 +1038,16 @@ func (r *Registry) StateSnapshot() StateView {
 		active := now.Sub(w.LastSeenAt) <= workerActiveWindow
 		if active {
 			state.Summary.ActiveWorkers++
+			if len(w.Types) == 0 {
+				unrestrictedWorkers++
+			}
+			seen := make(map[string]bool, len(w.Types))
+			for _, name := range w.Types {
+				if !seen[name] {
+					getType(name).ActiveWorkers++
+					seen[name] = true
+				}
+			}
 		}
 		state.Summary.RecentWorkers++
 		if w.StreamCount > 0 {
@@ -1033,24 +1083,29 @@ func (r *Registry) StateSnapshot() StateView {
 			continue
 		}
 		state.Summary.TotalJobs++
+		row := getType(job.Type)
 		switch job.Status {
 		case StatusQueued:
 			state.Summary.QueuedJobs++
+			row.QueuedJobs++
 			if age := ageSeconds(now, job.CreatedAt); age > state.Summary.OldestQueuedSeconds {
 				state.Summary.OldestQueuedSeconds = age
 			}
 		case StatusClaimed:
 			state.Summary.ClaimedJobs++
+			row.ClaimedJobs++
 			if age := ageSeconds(now, inflightStart(job)); age > state.Summary.OldestInflightSeconds {
 				state.Summary.OldestInflightSeconds = age
 			}
 		case StatusRunning:
 			state.Summary.RunningJobs++
+			row.RunningJobs++
 			if age := ageSeconds(now, inflightStart(job)); age > state.Summary.OldestInflightSeconds {
 				state.Summary.OldestInflightSeconds = age
 			}
 		case StatusAwaitingPayload, StatusAwaitingResult:
 			state.Summary.AwaitingTransfers++
+			row.AwaitingTransfers++
 			if age := ageSeconds(now, inflightStart(job)); age > state.Summary.OldestInflightSeconds {
 				state.Summary.OldestInflightSeconds = age
 			}
@@ -1070,6 +1125,12 @@ func (r *Registry) StateSnapshot() StateView {
 			state.Jobs = append(state.Jobs, view)
 		}
 	}
+	state.Types = make([]JobTypeSummary, 0, len(types))
+	for _, row := range types {
+		row.ActiveWorkers += unrestrictedWorkers
+		state.Types = append(state.Types, *row)
+	}
+	sort.Slice(state.Types, func(i, j int) bool { return state.Types[i].Type < state.Types[j].Type })
 	return state
 }
 
@@ -1094,6 +1155,21 @@ func (r *Registry) StateHTML() string {
       <tbody><tr class="jobs-summary"></tr></tbody>
     </table>
   </div>
+  <h3 id="jobs-types-title">Job types</h3>
+  <div class="table-scroll jobs-worker-scroll jobs-queue" tabindex="0" role="region" aria-labelledby="jobs-types-title">
+    <table class="overview-table">
+      <thead><tr>
+        <th scope="col">Job type</th><th scope="col" class="numeric">Active workers</th>
+        <th scope="col" class="numeric">Queued</th><th scope="col" class="numeric">Claimed</th>
+        <th scope="col" class="numeric">Running</th><th scope="col" class="numeric">Awaiting transfer</th>
+        <th scope="col" class="numeric">Completed</th><th scope="col" class="numeric">Failed</th>
+        <th scope="col" class="numeric">Canceled</th><th scope="col" class="numeric">Avg. queue wait</th>
+        <th scope="col" class="numeric">Avg. end-to-end</th>
+      </tr></thead>
+      <tbody class="jobs-types"></tbody>
+    </table>
+    <p class="empty jobs-types-empty" hidden>No job types recorded.</p>
+  </div>
   <h3 id="jobs-worker-title">Workers</h3>
   <div class="table-scroll jobs-worker-scroll" tabindex="0" role="region" aria-labelledby="jobs-worker-title">
     <table class="overview-table">
@@ -1110,6 +1186,8 @@ func (r *Registry) StateHTML() string {
     const root = document.currentScript.closest('.jobs-view');
     const summary = root.querySelector('.jobs-summary');
     const workers = root.querySelector('.jobs-workers');
+    const types = root.querySelector('.jobs-types');
+    const typesEmpty = root.querySelector('.jobs-types-empty');
     const empty = root.querySelector('.jobs-empty');
     const number = new Intl.NumberFormat();
     function duration(ms) {
@@ -1136,6 +1214,21 @@ func (r *Registry) StateHTML() string {
         number.format(health.completed_jobs || 0), number.format(health.failed_jobs || 0)]) {
         cell(summary, value, 'numeric');
       }
+      const typeRows = document.createDocumentFragment();
+      for (const type of state.types || []) {
+        const row = document.createElement('tr');
+        cell(row, type.type, 'name', true);
+        for (const value of [type.active_workers, type.queued_jobs, type.claimed_jobs, type.running_jobs,
+          type.awaiting_transfers, type.completed_jobs, type.failed_jobs, type.canceled_jobs]) {
+          cell(row, number.format(value), 'numeric');
+        }
+        const hasHistory = type.completed_jobs + type.failed_jobs + type.canceled_jobs > 0;
+        cell(row, hasHistory ? duration(type.avg_queue_wait_ms) : '—', 'numeric');
+        cell(row, hasHistory ? duration(type.avg_end_to_end_ms) : '—', 'numeric');
+        typeRows.append(row);
+      }
+      types.replaceChildren(typeRows);
+      typesEmpty.hidden = types.children.length > 0;
       const rows = document.createDocumentFragment();
       for (const worker of state.workers || []) {
         const row = document.createElement('tr');

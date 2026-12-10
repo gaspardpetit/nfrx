@@ -737,3 +737,24 @@ func TestEnqueueWakesAllClaimersWithoutLosingNextNotification(t *testing.T) {
 		t.Fatal("ASR worker did not claim the new job")
 	}
 }
+
+func TestStateSnapshotAggregatesJobTypes(t *testing.T) {
+	reg := NewRegistry(nil, 0, 0)
+	now := time.Now()
+	reg.workers["shared"] = &WorkerActivity{LastSeenAt: now}
+	reg.workers["ocr"] = &WorkerActivity{LastSeenAt: now, Types: []string{"ocr.extract", "ocr.extract"}}
+	reg.workers["stale"] = &WorkerActivity{LastSeenAt: now.Add(-2 * workerActiveWindow), Types: []string{"ocr.extract"}}
+	reg.jobs["queued"] = &Job{ID: "queued", Type: "ocr.extract", Status: StatusQueued, CreatedAt: now}
+	reg.jobs["transfer"] = &Job{ID: "transfer", Type: "asr.transcribe", Status: StatusAwaitingPayload, CreatedAt: now}
+	job := &Job{ID: "finished", Type: "ocr.extract", Status: StatusRunning,
+		CreatedAt: now.Add(-3 * time.Second), ClaimedAt: now.Add(-2 * time.Second)}
+	reg.setJobStatusLocked(job, StatusCompleted, now)
+	reg.setJobStatusLocked(job, StatusCompleted, now)
+	got := reg.StateSnapshot().Types
+	wantASR := JobTypeSummary{Type: "asr.transcribe", ActiveWorkers: 1, AwaitingTransfers: 1}
+	wantOCR := JobTypeSummary{Type: "ocr.extract", ActiveWorkers: 2, QueuedJobs: 1,
+		CompletedJobs: 1, AvgQueueWaitMS: 1000, AvgEndToEndMS: 3000}
+	if len(got) != 2 || got[0] != wantASR || got[1] != wantOCR {
+		t.Fatalf("unexpected job type summaries: %+v", got)
+	}
+}
