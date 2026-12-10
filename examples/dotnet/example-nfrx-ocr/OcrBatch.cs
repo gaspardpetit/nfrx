@@ -18,6 +18,8 @@ internal sealed class OcrBatch : IDisposable
     private readonly ConcurrentDictionary<int, string> _results = new();
     private readonly Channel<BatchFrame> _outgoing = Channel.CreateBounded<BatchFrame>(256);
     private string _batchId = "";
+    private long _probeSequence;
+    private long _probeEcho;
 
     public OcrBatch(NfrxJobsClient jobs, PdfDocument source)
     {
@@ -214,6 +216,11 @@ internal sealed class OcrBatch : IDisposable
     {
         if (frame.Kind == FrameKind.Ping)
         {
+            var echo = (long)frame.Offset;
+            if (echo > Volatile.Read(ref _probeEcho))
+            {
+                Volatile.Write(ref _probeEcho, echo);
+            }
             return;
         }
         if (!_transfers.TryGetValue(frame.ChannelId, out var transfer))
@@ -417,11 +424,12 @@ internal sealed class OcrBatch : IDisposable
             {
                 await new BatchFrame(transfer.Kind, id).WriteAsync(stream, cancellationToken);
             }
+            long probe = 0;
             while (true)
             {
                 BatchFrame frame;
                 using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                idle.CancelAfter(TimeSpan.FromSeconds(10));
+                idle.CancelAfter(TimeSpan.FromSeconds(5));
                 try
                 {
                     frame = await batch._outgoing.Reader.ReadAsync(idle.Token);
@@ -432,9 +440,16 @@ internal sealed class OcrBatch : IDisposable
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
-                    frame = new BatchFrame(FrameKind.Ping, Guid.Empty);
+                    if (probe > Volatile.Read(ref batch._probeEcho))
+                    {
+                        throw new IOException("The broker did not acknowledge the batch input heartbeat.");
+                    }
+                    probe = Interlocked.Increment(ref batch._probeSequence);
+                    frame = new BatchFrame(FrameKind.Ping, Guid.Empty, (ulong)probe);
                 }
-                await frame.WriteAsync(stream, cancellationToken);
+                using var write = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                write.CancelAfter(TimeSpan.FromSeconds(10));
+                await frame.WriteAsync(stream, write.Token);
             }
         }
     }
