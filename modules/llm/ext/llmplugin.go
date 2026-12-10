@@ -161,7 +161,6 @@ func (p *Plugin) RegisterState(reg spi.StateRegistry) {
     function status(w) {
       const heartbeat = Date.parse(w.last_heartbeat);
       const state = w.status;
-      if (w.last_error) return ['Error', 'error'];
       if (state === 'gone' || (heartbeat && Date.now() - heartbeat > 15000)) return ['Stale', 'warn'];
       if (state === 'draining') return ['Draining', 'warn'];
       if (state === 'not_ready') return ['Not ready', 'warn'];
@@ -231,7 +230,10 @@ func (p *Plugin) RegisterState(reg spi.StateRegistry) {
       const [label, tone] = status(w);
       ref.state.textContent = label;
       ref.state.dataset.tone = tone;
-      ref.state.title = w.last_error || (w.last_heartbeat ? 'Last seen ' + new Date(w.last_heartbeat).toLocaleString() : '');
+      const details = [];
+      if (w.last_heartbeat) details.push('Last seen ' + new Date(w.last_heartbeat).toLocaleString());
+      if (w.last_error) details.push('Last error: ' + w.last_error);
+      ref.state.title = details.join('\n');
       const slots = count(w.inflight ?? 0) + ' / ' + count(w.max_concurrency);
       const values = [slots, count(w.queue_len), percent(w.host_cpu_percent), percent(w.host_gpu_percent),
         percent(w.host_ram_used_percent), count(w.processed_total), count(w.failures_total),
