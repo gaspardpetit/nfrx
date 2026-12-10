@@ -15,7 +15,7 @@ Endpoints are grouped by functional area.
 
 | Verb & Endpoint | Parameters | Description | Auth |
 | --- | --- | --- | --- |
-| `GET /state` | – | HTML status dashboard (prompts for API key). | API key |
+| `GET /state` | – | HTML status dashboard (requests an API token when needed). | API key |
 | `GET /api/state` | – | Server state snapshot (JSON envelope). | API key |
 | `GET /api/state/stream` | – | Server state stream (SSE of JSON envelope). | API key |
 | `GET /api/state/view/{id}.html` | Path `{id}` | Returns plugin-provided HTML fragment for state view. | API key |
@@ -33,7 +33,7 @@ JSON envelope shape:
 ```
 
 - Each plugin contributes its own state under its ID. The server does not enforce a schema for plugin state.
-- The dashboard loads plugin-specific HTML fragments via `/api/state/view/{id}.html` and renders using the streamed envelope. If a plugin provides no view, it will not have a dedicated section in the dashboard.
+- The dashboard opens with service totals and a searchable worker table. Service tabs load details from `/api/state/view/{id}.html` on demand. The raw state envelope is available from the expandable JSON view.
 
 Notes:
 - The jobs state includes current queue/running/transfer counts, recent worker claim activity, oldest queued/inflight job age, and since-boot aggregates such as completed/failed/canceled counts and average queue/service/end-to-end timing. Queue-wait averages include jobs that were canceled before claim so queued backlog is not underreported.

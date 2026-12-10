@@ -1,280 +1,109 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>nfrx State</title>
+<title>nfrx status</title>
 <style>
 :root {
   color-scheme: light dark;
-  --page-max-width: 1600px;
-  --bg: #f4f0e8;
-  --bg-accent: radial-gradient(circle at top left, rgba(191, 68, 51, 0.18), transparent 34%);
-  --panel: rgba(255, 251, 244, 0.88);
-  --panel-strong: rgba(255, 248, 238, 0.96);
-  --border: rgba(107, 73, 51, 0.18);
-  --border-strong: rgba(107, 73, 51, 0.3);
-  --text: #241b14;
-  --muted: #6b594d;
-  --accent: #bf4433;
-  --accent-soft: rgba(191, 68, 51, 0.12);
-  --ok: #237b4b;
-  --warn: #b98a12;
-  --error: #c34739;
-  --shadow: 0 18px 48px rgba(77, 48, 32, 0.12);
-  --radius-lg: 22px;
-  --radius-md: 16px;
-  --radius-sm: 12px;
-  --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
-  --sans: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --bg: #f5f7fa;
+  --panel: #fff;
+  --panel-strong: #f8fafc;
+  --border: #dce3eb;
+  --text: #182536;
+  --muted: #526379;
+  --accent: #086960;
+  --accent-soft: #e2f2ee;
+  --ok: #18744c;
+  --warn: #8c590b;
+  --error: #a42d35;
+  --radius-md: 12px;
+  --radius-sm: 8px;
+  --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #16110d;
-    --bg-accent: radial-gradient(circle at top left, rgba(255, 147, 107, 0.18), transparent 34%);
-    --panel: rgba(33, 25, 20, 0.9);
-    --panel-strong: rgba(39, 29, 23, 0.96);
-    --border: rgba(255, 223, 202, 0.14);
-    --border-strong: rgba(255, 223, 202, 0.22);
-    --text: #f8efe7;
-    --muted: #ccb9ab;
-    --accent: #ff936b;
-    --accent-soft: rgba(255, 147, 107, 0.14);
-    --ok: #69d29b;
-    --warn: #f2c35e;
-    --error: #ff7e72;
-    --shadow: 0 24px 56px rgba(0, 0, 0, 0.28);
+    --bg: #111923;
+    --panel: #192431;
+    --panel-strong: #202d3c;
+    --border: #344459;
+    --text: #e7eef7;
+    --muted: #a9bbd0;
+    --accent: #8cded1;
+    --accent-soft: #1d403f;
+    --ok: #8bdcb5;
+    --warn: #f5c77a;
+    --error: #ff9ea2;
   }
 }
 * { box-sizing: border-box; }
-html, body { min-height: 100%; }
-body {
-  margin: 0;
-  color: var(--text);
-  background:
-    var(--bg-accent),
-    linear-gradient(180deg, rgba(255,255,255,0.12), transparent 24rem),
-    var(--bg);
-  font-family: var(--sans);
-}
-a { color: inherit; }
-.subtle-link {
-  color: var(--accent);
-  text-decoration: none;
-}
-.subtle-link:hover {
-  text-decoration: underline;
-}
-.page {
-  width: min(var(--page-max-width), calc(100% - 2rem));
-  margin: 0 auto;
-  padding: 1.25rem 0 3rem;
-}
-.hero {
-  display: grid;
-  gap: 1rem;
-  grid-template-columns: minmax(0, 1.5fr) minmax(280px, 0.9fr);
-  align-items: stretch;
-  margin-bottom: 1rem;
-}
-.hero-card,
-.toolbar,
-.plugin-section,
-.empty-state,
-.stat-card {
-  border: 1px solid var(--border);
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+a { color: var(--accent); }
+button, select, input { font: inherit; }
+button, select, input[type="search"] {
   background: var(--panel);
-  backdrop-filter: blur(14px);
-  box-shadow: var(--shadow);
-}
-.hero-card {
-  padding: 1.5rem;
-  border-radius: var(--radius-lg);
-}
-.hero-card h1 {
-  margin: 0 0 0.35rem;
-  font-size: clamp(1.8rem, 3vw, 2.8rem);
-  line-height: 1.05;
-}
-.hero-card p {
-  margin: 0;
-  max-width: 72rem;
-  color: var(--muted);
-  line-height: 1.5;
-}
-.hero-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  margin-top: 1rem;
-}
-.pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  border-radius: 999px;
-  border: 1px solid var(--border-strong);
-  background: rgba(255,255,255,0.16);
-  padding: 0.5rem 0.8rem;
-  color: var(--muted);
-  font-size: 0.95rem;
-}
-.dot {
-  width: 0.7rem;
-  height: 0.7rem;
-  border-radius: 50%;
-  background: var(--warn);
-  box-shadow: 0 0 0 0.22rem rgba(242, 195, 94, 0.16);
-}
-.dot.live { background: var(--ok); box-shadow: 0 0 0 0.22rem rgba(105, 210, 155, 0.16); }
-.dot.error { background: var(--error); box-shadow: 0 0 0 0.22rem rgba(255, 126, 114, 0.16); }
-.toolbar {
-  border-radius: var(--radius-lg);
-  padding: 1.25rem;
-  display: grid;
-  gap: 1rem;
-  align-content: start;
-}
-.toolbar-title {
-  font-size: 0.8rem;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--muted);
-  margin: 0;
-}
-.toolbar-grid {
-  display: grid;
-  gap: 1rem;
-}
-.toolbar label {
-  display: block;
-  color: var(--muted);
-  font-size: 0.92rem;
-  margin-bottom: 0.45rem;
-}
-select {
-  width: 100%;
-  border-radius: 12px;
-  border: 1px solid var(--border-strong);
-  background: var(--panel-strong);
   color: var(--text);
-  padding: 0.75rem 0.9rem;
-  font: inherit;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: .45rem .65rem;
 }
-.summary-grid {
-  display: grid;
-  gap: 1rem;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  margin: 1rem 0 1.5rem;
+button, select { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.page { max-width: 1440px; margin: 0 auto; padding: 1.6rem clamp(1rem, 4vw, 3.2rem) 3rem; }
+.page-head, .connection, .panel-head, .filters, .detail-heading {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .65rem 1rem;
 }
-.stat-card {
-  border-radius: var(--radius-md);
-  padding: 1rem 1.1rem;
+.page-head, .panel-head { justify-content: space-between; }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(1.65rem, 3vw, 2.15rem); letter-spacing: -.035em; }
+h2 { font-size: 1.1rem; }
+.connection, .muted, .filters label { color: var(--muted); font-size: .86rem; }
+.stream { display: inline-flex; align-items: center; gap: .42rem; white-space: nowrap; }
+.stream::before { content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: var(--warn); }
+.stream[data-tone="live"]::before { background: var(--ok); }
+.stream[data-tone="error"]::before { background: var(--error); }
+.tabs { display: flex; gap: .3rem; margin: 1.25rem 0; border-bottom: 1px solid var(--border); overflow-x: auto; }
+.tabs a {
+  color: var(--muted); white-space: nowrap; padding: .65rem .85rem;
+  text-decoration: none; border-bottom: 2px solid transparent; font-weight: 600;
 }
-.stat-label {
-  color: var(--muted);
-  font-size: 0.84rem;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+.tabs a:hover, .tabs a[aria-current="page"] { color: var(--accent); }
+.tabs a[aria-current="page"] { border-bottom-color: var(--accent); }
+.tabs a:focus-visible { outline-offset: -3px; }
+.summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; margin: 0 0 1rem; }
+.summary div, .panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.summary div { padding: .75rem 1rem; display: flex; flex-direction: column; }
+.summary dt { font-size: .82rem; color: var(--muted); }
+.summary dd { margin: 0; font-size: 1.65rem; font-weight: 650; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.panel { margin-bottom: .9rem; overflow: hidden; }
+.panel-head { padding: .85rem 1rem; }
+.table-scroll { overflow-x: auto; }
+.overview-table { width: 100%; border-collapse: collapse; text-align: left; white-space: nowrap; }
+.overview-table th, .overview-table td { padding: .57rem .8rem; border-top: 1px solid var(--border); }
+.overview-table th:first-child, .overview-table td:first-child { padding-left: 1rem; }
+.overview-table thead th { background: var(--panel-strong); color: var(--muted); font-size: .79rem; font-weight: 600; }
+.overview-table tbody th { font-weight: 600; }
+.overview-table .numeric { text-align: right; font-variant-numeric: tabular-nums; }
+.overview-table .name { min-width: 9rem; max-width: 25rem; overflow-wrap: anywhere; white-space: normal; }
+.filters label { display: flex; align-items: center; gap: .4rem; }
+.filters input { width: min(15rem, 100%); }
+.status { display: inline-block; font-weight: 600; font-size: .8rem; color: var(--muted); }
+.status[data-tone="live"] { color: var(--ok); }
+.status[data-tone="warn"] { color: var(--warn); }
+.status[data-tone="error"], .problem { color: var(--error); }
+.empty { color: var(--muted); padding: .9rem 1rem; }
+.plugin-body { padding: 0 1rem 1rem; }
+.copy-link { display: inline-flex; gap: .32rem; align-items: center; }
+.raw { margin-top: 1rem; color: var(--muted); }
+.raw summary { cursor: pointer; }
+.raw pre { overflow: auto; max-height: 32rem; padding: .9rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font: 12px/1.5 var(--mono); }
+@media (max-width: 700px) {
+  .page { padding-top: .85rem; }
+  .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .filters { width: 100%; }
 }
-.stat-value {
-  margin-top: 0.4rem;
-  font-size: clamp(1.6rem, 2vw, 2.15rem);
-  font-weight: 700;
-  line-height: 1;
-}
-.stat-note {
-  margin-top: 0.45rem;
-  color: var(--muted);
-  font-size: 0.92rem;
-}
-.plugins-header {
-  display: flex;
-  align-items: end;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-bottom: 1rem;
-}
-.plugins-header h2 {
-  margin: 0;
-  font-size: 1.25rem;
-}
-.plugins-header p {
-  margin: 0.25rem 0 0;
-  color: var(--muted);
-}
-#plugins {
-  display: grid;
-  gap: 1rem;
-}
-.plugin-section {
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-.plugin-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 1.1rem 1.25rem;
-  border-bottom: 1px solid var(--border);
-}
-.plugin-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.65rem;
-}
-.plugin-title .copy-link {
-  color: var(--accent);
-}
-.plugin-title h3 {
-  margin: 0;
-  font-size: 1.05rem;
-}
-.plugin-id {
-  padding: 0.18rem 0.45rem;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-family: var(--mono);
-  font-size: 0.8rem;
-}
-.plugin-summary,
-.plugin-meta {
-  color: var(--muted);
-  font-size: 0.94rem;
-}
-.plugin-summary a,
-.plugin-meta a {
-  color: var(--accent);
-  text-decoration: none;
-  cursor: pointer;
-}
-.copy-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.28rem;
-}
-.copy-icon {
-  width: 0.82rem;
-  height: 0.82rem;
-  display: inline-block;
-  opacity: 0.8;
-}
-.plugin-summary a:hover,
-.plugin-meta a:hover {
-  text-decoration: underline;
-}
-.plugin-body {
-  padding: 1.1rem 1.25rem 1.25rem;
-}
-.empty-state {
-  border-radius: var(--radius-lg);
-  padding: 1.4rem;
-  color: var(--muted);
-}
-#workers,
 .llm-workers,
 .asr-workers,
 .docling-workers {
@@ -466,492 +295,446 @@ select {
 @keyframes worker-spin {
   to { transform: rotate(360deg); }
 }
-@media (max-width: 920px) {
-  .hero,
-  .summary-grid {
-    grid-template-columns: 1fr 1fr;
-  }
+@media (max-width: 540px) {
+  .worker .worker-metrics, .worker .worker-details { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 720px) {
-  .page {
-    width: min(100% - 1rem, var(--page-max-width));
-    padding-top: 0.75rem;
-  }
-  .hero,
-  .summary-grid {
-    grid-template-columns: 1fr;
-  }
-  .plugins-header {
-    align-items: start;
-    flex-direction: column;
-  }
-  .worker .worker-metrics,
-  .worker .worker-details {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (max-width: 520px) {
-  .worker .worker-head {
-    flex-direction: column;
-  }
-  .worker .worker-meta {
-    text-align: left;
-  }
-  .worker .worker-metrics,
-  .worker .worker-details {
-    grid-template-columns: 1fr;
-  }
+@media (prefers-reduced-motion: reduce) {
+  .worker .worker-status-spinner { animation: none; }
 }
 </style>
 </head>
 <body>
-<div class="page">
-  <section class="hero">
-    <div class="hero-card">
-      <h1>nfrx state</h1>
-      <p id="summary">Waiting for the first state update.</p>
-      <div class="hero-meta">
-        <div class="pill"><span id="stream-dot" class="dot"></span><span id="stream-status">Connecting to live stream</span></div>
-        <div class="pill">Updated <span id="last-updated">never</span></div>
-      </div>
+<main class="page">
+  <header class="page-head">
+    <h1>nfrx status</h1>
+    <div class="connection">
+      <span class="stream" id="stream-status" role="status">Connecting</span>
+      <span id="last-updated">Awaiting data</span>
+      <button id="access-token" type="button" hidden>Access token</button>
     </div>
-    <aside class="toolbar">
-      <p class="toolbar-title">Controls</p>
-      <div class="toolbar-grid">
-        <div>
-          <label for="sort">Sort workers</label>
-          <select id="sort">
-            <option value="oldest">Oldest</option>
-            <option value="youngest">Youngest</option>
-            <option value="busyness">Busyness</option>
-            <option value="name">Name</option>
-            <option value="completed">Completed</option>
-            <option value="errors">Errors</option>
-          </select>
+  </header>
+  <nav id="views" class="tabs" aria-label="State views"><a href="#overview" aria-current="page">Overview</a></nav>
+
+  <section id="overview" aria-label="Overview">
+    <dl class="summary">
+      <div><dt>Active connections</dt><dd id="connections">—</dd></div>
+      <div><dt>In flight</dt><dd id="inflight">—</dd></div>
+      <div><dt>Queued</dt><dd id="queued">—</dd></div>
+      <div><dt>Failures</dt><dd id="failures">—</dd></div>
+    </dl>
+    <section class="panel" aria-labelledby="services-title">
+      <div class="panel-head"><h2 id="services-title">Services</h2></div>
+      <div class="table-scroll" tabindex="0" role="region" aria-labelledby="services-title">
+        <table class="overview-table">
+          <thead><tr><th scope="col">Service</th><th class="numeric" scope="col">Connections</th><th class="numeric" scope="col">In flight</th><th class="numeric" scope="col">Queued</th><th class="numeric" scope="col">Completed</th><th class="numeric" scope="col">Failed</th></tr></thead>
+          <tbody id="services"></tbody>
+        </table>
+      </div>
+      <p id="services-empty" class="empty">Waiting for state.</p>
+    </section>
+    <section class="panel" aria-labelledby="workers-title">
+      <div class="panel-head">
+        <h2 id="workers-title">Workers</h2>
+        <div class="filters">
+          <label for="worker-search">Search <input id="worker-search" type="search" placeholder="Name, host, service"></label>
+          <label for="worker-filter">Show
+            <select id="worker-filter"><option value="current">Current workers</option><option value="all">All workers</option><option value="attention">Needs attention</option><option value="working">Working</option></select>
+          </label>
+          <label for="sort">Sort
+            <select id="sort"><option value="name">Name</option><option value="busyness">Load</option><option value="errors">Errors</option><option value="completed">Completed</option><option value="oldest">Oldest</option><option value="youngest">Newest</option></select>
+          </label>
         </div>
-        <div id="summary-details" class="plugin-summary">Loading plugin descriptors.</div>
       </div>
-    </aside>
+      <div class="table-scroll" tabindex="0" role="region" aria-labelledby="workers-title">
+        <table class="overview-table">
+          <thead><tr><th scope="col">Worker</th><th scope="col">Service</th><th scope="col">Status</th><th class="numeric" scope="col">Load</th><th class="numeric" scope="col">CPU</th><th class="numeric" scope="col">GPU</th><th class="numeric" scope="col">RAM</th><th scope="col">Last seen</th></tr></thead>
+          <tbody id="workers"></tbody>
+        </table>
+      </div>
+      <p id="workers-empty" class="empty">Waiting for state.</p>
+    </section>
   </section>
 
-  <section id="summary-grid" class="summary-grid">
-    <article class="stat-card">
-      <div class="stat-label">Plugins</div>
-      <div class="stat-value" id="stat-plugins">0</div>
-      <div class="stat-note" id="stat-plugins-note">No plugin state loaded yet.</div>
-    </article>
-    <article class="stat-card">
-      <div class="stat-label">Workers</div>
-      <div class="stat-value" id="stat-workers">0</div>
-      <div class="stat-note" id="stat-workers-note">Connected workers across plugins.</div>
-    </article>
-    <article class="stat-card">
-      <div class="stat-label">Inflight Jobs</div>
-      <div class="stat-value" id="stat-inflight">0</div>
-      <div class="stat-note" id="stat-inflight-note">Current work plus queue pressure.</div>
-    </article>
-    <article class="stat-card">
-      <div class="stat-label">Completed Jobs</div>
-      <div class="stat-value" id="stat-completed">0</div>
-      <div class="stat-note" id="stat-completed-note">Successful work observed in state.</div>
-    </article>
-  </section>
-
-  <div class="plugins-header">
-    <div>
-      <h2>Plugin Views</h2>
-      <p>Live worker snapshots grouped by plugin.</p>
-    </div>
-  </div>
-  <div id="plugins" aria-live="polite"></div>
-</div>
+  <div id="details"></div>
+  <details class="raw" id="raw-details"><summary>Raw state JSON</summary><pre id="raw-json"></pre></details>
+</main>
 <script>
-window.NFRX = window.NFRX || { _renderers: {}, registerRenderer: function(id, fn){ this._renderers[id]=fn; } };
-
-let sortBy = 'oldest';
-let token = null;
-const loadedViews = new Set();
+const byId = id => document.getElementById(id);
+const number = new Intl.NumberFormat();
+const names = {llm: 'Inference', jobs: 'Jobs', mcp: 'MCP', asr: 'ASR', docling: 'Document conversion', server: 'Broker'};
+const renderers = Object.create(null);
+const panels = new Map();
 let descriptors = {};
-
-function getCookie(name) {
-  const m = document.cookie.match('(?:^|; )' + name.replace(/([.$?*|{}()\[\]\\/+^])/g, '\\$1') + '=([^;]*)');
-  return m ? decodeURIComponent(m[1]) : null;
-}
-
-function setTokenCookie(val) {
-  const secure = location.protocol === 'https:' ? '; Secure' : '';
-  document.cookie = 'nfrx_token=' + encodeURIComponent(val) + '; Path=/; SameSite=Lax; Max-Age=' + (60 * 60 * 24 * 30) + secure;
-}
-
-function tryLoadToken() {
-  const t = getCookie('nfrx_token');
-  if (t && t.trim()) {
-    token = t.trim();
-  }
-}
+let envelope = null;
+let lastUpdated = 0;
+let selected = 'overview';
+let navSignature = '';
+let stream = null;
+let retry = null;
+let retryDelay = 1000;
+let token = '';
+try {
+  const cookie = document.cookie.split('; ').find(item => item.startsWith('nfrx_token='));
+  if (cookie) token = decodeURIComponent(cookie.slice('nfrx_token='.length)).trim();
+} catch { /* An invalid saved token can be replaced from the dashboard. */ }
 
 function authHeaders() {
-  return token ? { Authorization: 'Bearer ' + token } : {};
+  return token ? {Authorization: 'Bearer ' + token} : {};
 }
 
-async function authorizedFetch(url, opts) {
-  opts = opts || {};
-  const merged = Object.assign({}, opts, { headers: Object.assign({}, authHeaders(), opts.headers || {}) });
-  let resp = await fetch(url, merged);
-  if (resp.status === 401 || resp.status === 403) {
-    const t = prompt('Access token:');
-    if (t && t.trim()) {
-      token = t.trim();
-      setTokenCookie(token);
+function setConnection(label, tone) {
+  const status = byId('stream-status');
+  if (status.textContent !== label) status.textContent = label;
+  status.dataset.tone = tone;
+}
+
+function relativeTime(value) {
+  const timestamp = typeof value === 'number' ? value : Date.parse(value);
+  if (!timestamp || !Number.isFinite(timestamp)) return '—';
+  const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  if (seconds < 5) return 'just now';
+  if (seconds < 60) return seconds + 's ago';
+  if (seconds < 3600) return Math.floor(seconds / 60) + 'm ago';
+  return Math.floor(seconds / 3600) + 'h ago';
+}
+
+function updateTime() {
+  byId('last-updated').textContent = lastUpdated ? 'Updated ' + relativeTime(lastUpdated) : 'Awaiting data';
+}
+
+function nameOf(id) {
+  return names[id] || descriptors[id]?.name || id;
+}
+
+function formatCount(value) {
+  return Number.isFinite(value) ? number.format(value) : '—';
+}
+
+function percentage(value) {
+  return Number.isFinite(value) ? Math.round(value) + '%' : '—';
+}
+
+function serviceStats(id, state) {
+  if (id === 'jobs') {
+    const s = state.summary || {};
+    return [s.active_workers, (s.claimed_jobs || 0) + (s.running_jobs || 0) + (s.awaiting_transfers || 0),
+      s.queued_jobs, s.completed_jobs, s.failed_jobs];
+  }
+  if (id === 'mcp') return [(state.clients || []).length, (state.sessions || []).length, null, null, null];
+  const s = state.server || {};
+  return [(state.workers || []).length, s.jobs_inflight_total, s.scheduler_queue_len,
+    s.jobs_completed_total, s.jobs_failed_total];
+}
+
+function cell(row, text, css = '', heading = false) {
+  const el = document.createElement(heading ? 'th' : 'td');
+  if (heading) el.scope = 'row';
+  if (css) el.className = css;
+  el.textContent = text;
+  row.append(el);
+  return el;
+}
+
+function renderServices(plugins, ids) {
+  const host = byId('services');
+  const focused = host.contains(document.activeElement) ? document.activeElement.hash : '';
+  let nextFocus;
+  const rows = document.createDocumentFragment();
+  const totals = [0, 0, 0, 0, 0];
+  for (const id of ids) {
+    const stats = serviceStats(id, plugins[id] || {});
+    const row = document.createElement('tr');
+    const link = document.createElement('a');
+    link.href = '#' + encodeURIComponent(id);
+    link.textContent = nameOf(id);
+    if (focused && link.hash === focused) nextFocus = link;
+    cell(row, '', '', true).append(link);
+    stats.forEach((value, index) => {
+      if (Number.isFinite(value)) totals[index] += value;
+      cell(row, formatCount(value), index === 4 && value > 0 ? 'numeric problem' : 'numeric');
+    });
+    rows.append(row);
+  }
+  host.replaceChildren(rows);
+  nextFocus?.focus({preventScroll: true});
+  byId('services-empty').hidden = ids.length > 0;
+  byId('services-empty').textContent = 'No services reporting state.';
+  for (const [id, count] of Object.entries({connections: totals[0], inflight: totals[1], queued: totals[2], failures: totals[4]})) {
+    byId(id).textContent = formatCount(count);
+  }
+}
+
+function normalizedWorker(service, worker) {
+  const name = worker.name || worker.worker_id || worker.id || worker.worker_group || worker.key || 'Unnamed worker';
+  const seen = worker.last_heartbeat || worker.last_seen_at;
+  let status = worker.status || 'Unknown';
+  let tone = 'warn';
+  let attention = false;
+  if (service === 'jobs') {
+    status = worker.active ? 'Active' : 'Recent';
+    tone = worker.active ? 'live' : '';
+  } else if (worker.last_error || status === 'gone' || status === 'not_ready' || status === 'draining') {
+    status = worker.last_error ? 'Error' : {gone: 'Offline', not_ready: 'Not ready', draining: 'Draining'}[status];
+    tone = status === 'Draining' ? 'warn' : 'error';
+    attention = true;
+  } else if (status === 'working' || worker.inflight > 0) {
+    status = 'Working';
+    tone = 'live';
+  } else if (status === 'idle' || status === 'connected' || status === 'active') {
+    status = status[0].toUpperCase() + status.slice(1);
+    tone = 'live';
+  }
+  return {service, name, seen, status, tone, attention, worker};
+}
+
+function renderWorkers(plugins, ids) {
+  const search = byId('worker-search').value.trim().toLowerCase();
+  const filter = byId('worker-filter').value;
+  const sort = byId('sort').value;
+  const workers = ids.flatMap(id => (plugins[id]?.workers || plugins[id]?.clients || []).map(w => normalizedWorker(id, w)));
+  const list = workers.filter(({service, name, status, attention, worker}) => {
+    if (filter === 'current' && service === 'jobs' && !worker.active) return false;
+    if (filter === 'attention' && !attention || filter === 'working' && status !== 'Working') return false;
+    return !search || [name, nameOf(service), worker.id, worker.worker_id, worker.host_info?.hostname, ...(worker.types || [])]
+      .some(value => value && String(value).toLowerCase().includes(search));
+  });
+  const score = ({worker}) => {
+    if (sort === 'busyness') return (worker.inflight || 0) / (worker.max_concurrency || 1);
+    if (sort === 'errors') return worker.failures_total || 0;
+    if (sort === 'completed') return worker.processed_total || 0;
+    if (sort === 'oldest' || sort === 'youngest') {
+      return (sort === 'oldest' ? -1 : 1) * (Date.parse(worker.connected_at) || 0);
     }
-    const retry = Object.assign({}, opts, { headers: Object.assign({}, authHeaders(), opts.headers || {}) });
-    resp = await fetch(url, retry);
+    return 0;
+  };
+  list.sort((a, b) => score(b) - score(a) || a.name.localeCompare(b.name) || a.service.localeCompare(b.service));
+
+  const rows = document.createDocumentFragment();
+  for (const {name, service, status, tone, seen, worker} of list) {
+    const row = document.createElement('tr');
+    const label = cell(row, name, 'name', true);
+    const host = worker.host_info?.hostname;
+    if (host && host !== name) label.title = host;
+    cell(row, nameOf(service));
+    const statusLabel = document.createElement('span');
+    statusLabel.className = 'status';
+    statusLabel.dataset.tone = tone;
+    statusLabel.textContent = status;
+    if (worker.last_error) statusLabel.title = worker.last_error;
+    cell(row, '').append(statusLabel);
+    const used = formatCount(worker.inflight);
+    const limit = worker.max_concurrency;
+    cell(row, Number.isFinite(limit) ? used + ' / ' + limit : used, 'numeric');
+    cell(row, percentage(worker.host_cpu_percent), 'numeric');
+    cell(row, percentage(worker.host_gpu_percent), 'numeric');
+    cell(row, percentage(worker.host_ram_used_percent), 'numeric');
+    const lastSeen = cell(row, relativeTime(seen));
+    if (seen) lastSeen.title = new Date(seen).toLocaleString();
+    rows.append(row);
   }
-  return resp;
-}
-
-function setStreamState(label, mode) {
-  var dot = document.getElementById('stream-dot');
-  var text = document.getElementById('stream-status');
-  if (!dot || !text) return;
-  dot.className = 'dot' + (mode ? ' ' + mode : '');
-  text.textContent = label;
-}
-
-function formatRelativeTime(ts) {
-  if (!ts) return 'never';
-  var delta = Math.max(0, Math.round((Date.now() - ts) / 1000));
-  if (delta < 5) return 'just now';
-  if (delta < 60) return delta + 's ago';
-  if (delta < 3600) return Math.floor(delta / 60) + 'm ago';
-  return Math.floor(delta / 3600) + 'h ago';
-}
-
-function pluginDisplayName(id) {
-  if (id === 'jobs') {
-    return 'Jobs';
-  }
-  var d = descriptors[id] || {};
-  return d.name || id;
-}
-
-function shouldShowPluginID(id) {
-  return pluginDisplayName(id).toLowerCase() !== String(id).toLowerCase();
-}
-
-function pluginSummaryText(id) {
-  if (id === 'jobs') {
-    return 'Queue-backed jobs with worker claim activity, backlog age, and since-boot outcome timing.';
-  }
-  var d = descriptors[id] || {};
-  return d.summary || '';
-}
-
-function pluginWorkerCount(state) {
-  if (state && state.summary && state.summary.active_workers != null) {
-    return state.summary.active_workers;
-  }
-  return ((state && state.workers) || []).length;
-}
-
-async function copyText(text) {
-  if (!navigator.clipboard || !navigator.clipboard.writeText) {
-    throw new Error('clipboard unavailable');
-  }
-  var value = text || '';
-  if (value.startsWith('/')) {
-    value = new URL(value, window.location.origin).toString();
-  }
-  await navigator.clipboard.writeText(value);
-}
-
-function flashCopyState(el, ok) {
-  if (!el) return;
-  if (!el.dataset.originalLabel) {
-    el.dataset.originalLabel = el.textContent;
-  }
-  el.textContent = ok ? 'copied' : 'copy failed';
-  clearTimeout(el._copyTimer);
-  el._copyTimer = setTimeout(function() {
-    el.textContent = el.dataset.originalLabel || '';
-  }, 1100);
+  byId('workers').replaceChildren(rows);
+  byId('workers-empty').hidden = list.length > 0;
+  byId('workers-empty').textContent = workers.length ? 'No workers match these filters.' : 'No workers reporting state.';
 }
 
 function bindCopyLinks(root) {
-  if (!root) return;
-  root.querySelectorAll('[data-copy-text]').forEach(function(el) {
-    if (el.dataset.copyBound === '1') return;
-    el.dataset.copyBound = '1';
-    el.addEventListener('click', async function(ev) {
-      ev.preventDefault();
+  for (const link of root.querySelectorAll('[data-copy-text]')) {
+    if (link.dataset.copyBound) continue;
+    link.dataset.copyBound = 'true';
+    link.addEventListener('click', async event => {
+      event.preventDefault();
+      const label = link.textContent;
       try {
-        await copyText(el.dataset.copyText || '');
-        flashCopyState(el, true);
-      } catch (err) {
-        console.error('copy', err);
-        flashCopyState(el, false);
+        let value = link.dataset.copyText;
+        if (value.startsWith('/')) value = new URL(value, location.origin).toString();
+        await navigator.clipboard.writeText(value);
+        link.textContent = 'Copied';
+      } catch {
+        link.textContent = 'Copy failed';
       }
+      setTimeout(() => { link.textContent = label; }, 1200);
     });
-  });
+  }
 }
-window.NFRX = window.NFRX || { _renderers: {}, registerRenderer: function(id, fn){ this._renderers[id]=fn; } };
-window.NFRX.bindCopyLinks = bindCopyLinks;
+window.NFRX = { _renderers: renderers, registerRenderer(id, render) { renderers[id] = render; }, bindCopyLinks };
 
-function sortedPluginIDs(plugins) {
-  return Object.keys(plugins || {}).sort(function(a, b) {
-    var aWorkers = pluginWorkerCount(plugins[a]);
-    var bWorkers = pluginWorkerCount(plugins[b]);
-    if ((aWorkers > 0) !== (bWorkers > 0)) {
-      return bWorkers - aWorkers;
-    }
-    return pluginDisplayName(a).localeCompare(pluginDisplayName(b));
-  });
+function renderPlugin(id, panel) {
+  const state = envelope?.plugins?.[id];
+  if (selected !== id || !state) return;
+  if (renderers[id]) {
+    renderers[id](state, panel, envelope);
+    bindCopyLinks(panel);
+  }
 }
 
-function ensurePluginSection(id, plugins) {
-  var host = document.getElementById('plugins');
-  var section = document.getElementById('plugin-' + id);
-  if (!section) {
-    section = document.createElement('section');
-    section.id = 'plugin-' + id;
-    section.className = 'plugin-section';
-    section.dataset.pluginId = id;
-    section.innerHTML =
-      '<div class="plugin-head">' +
-        '<div>' +
-          '<div class="plugin-title">' +
-            '<h3></h3>' +
-            '<a href="#" class="copy-link plugin-base-url" style="display:none"></a>' +
-            '<span class="plugin-id"></span>' +
-          '</div>' +
-          '<div class="plugin-summary"></div>' +
-        '</div>' +
-        '<div class="plugin-meta"></div>' +
-      '</div>' +
-      '<div class="plugin-body"></div>';
-    host.appendChild(section);
+function openPlugin(id) {
+  if (panels.has(id)) {
+    const panel = panels.get(id);
+    panel.hidden = false;
+    renderPlugin(id, panel);
+    return;
   }
-  section.querySelector('h3').textContent = pluginDisplayName(id);
-  var idBadge = section.querySelector('.plugin-id');
-  if (shouldShowPluginID(id)) {
-    idBadge.textContent = id;
-    idBadge.style.display = 'inline-flex';
-  } else {
-    idBadge.textContent = '';
-    idBadge.style.display = 'none';
-  }
-  var baseLink = section.querySelector('.plugin-base-url');
+  const panel = document.createElement('section');
+  panel.className = 'panel plugin-section';
+  panel.id = 'plugin-' + id;
+  panel.dataset.pluginId = id;
+  const heading = document.createElement('div');
+  heading.className = 'panel-head';
+  const title = document.createElement('h2');
+  title.textContent = nameOf(id);
+  heading.append(title);
   if (id === 'llm') {
-    baseLink.dataset.copyText = '/api/llm/v1';
-    baseLink.innerHTML = copyIconSVG();
-    baseLink.style.display = 'inline-flex';
-    bindCopyLinks(baseLink.parentNode);
-  } else {
-    baseLink.dataset.copyText = '';
-    baseLink.innerHTML = '';
-    baseLink.style.display = 'none';
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.textContent = 'Copy API URL';
+    copy.dataset.copyText = '/api/llm/v1';
+    heading.append(copy);
+    bindCopyLinks(heading);
   }
-  var summary = pluginSummaryText(id);
-  section.querySelector('.plugin-summary').textContent = summary || 'Live worker and server metrics.';
-  renderPluginMeta(section.querySelector('.plugin-meta'), id, plugins[id]);
-  return section;
-}
+  const body = document.createElement('div');
+  body.className = 'plugin-body';
+  body.textContent = 'Loading details…';
+  panel.append(heading, body);
+  byId('details').append(panel);
+  panels.set(id, panel);
 
-function pluginMetaParts(id, pluginState) {
-  if (id === 'jobs') {
-    var summary = (pluginState && pluginState.summary) || {};
-    return {
-      text: (summary.active_workers || 0) + ' active | queued ' + (summary.queued_jobs || 0) + ' | running ' + (summary.running_jobs || 0) + ' | completed ' + (summary.completed_jobs || 0)
-    };
-  }
-  var workers = pluginWorkerCount(pluginState);
-  var server = (pluginState && pluginState.server) || {};
-  var queueLen = server.scheduler_queue_len || 0;
-  var completed = server.jobs_completed_total || 0;
-  return {
-    text: workers + ' worker' + (workers === 1 ? '' : 's') + ' | queue ' + queueLen + ' | completed ' + completed
-  };
-}
-
-function renderPluginMeta(el, id, pluginState) {
-  if (!el) return;
-  var meta = pluginMetaParts(id, pluginState);
-  el.textContent = meta.text;
-}
-
-function copyIconSVG() {
-  return '<svg class="copy-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6"/><path d="m21 3-9 9"/><path d="M15 3h6v6"/></svg>';
-}
-
-async function maybeLoadViews(plugins) {
-  const ids = sortedPluginIDs(plugins);
-  for (const id of ids) {
-    const section = ensurePluginSection(id, plugins);
-    if (loadedViews.has(id)) {
-      renderPluginMeta(section.querySelector('.plugin-meta'), id, plugins[id]);
-    } else {
-      try {
-        const resp = await authorizedFetch('/api/state/view/' + id + '.html');
-        if (resp.status === 200) {
-          const html = await resp.text();
-          if (html && html.trim().length > 0) {
-            const div = section.querySelector('.plugin-body');
-            div.innerHTML = html;
-            const scripts = Array.from(div.querySelectorAll('script'));
-            for (const old of scripts) {
-              const s = document.createElement('script');
-              for (const attr of Array.from(old.attributes)) {
-                s.setAttribute(attr.name, attr.value);
-              }
-              s.textContent = old.textContent || '';
-              old.parentNode.replaceChild(s, old);
-            }
-          }
-        }
-      } catch (e) {
-        console.error('load view', id, e);
-      } finally {
-        renderPluginMeta(section.querySelector('.plugin-meta'), id, plugins[id]);
-        loadedViews.add(id);
-      }
-    }
-    document.getElementById('plugins').appendChild(section);
-  }
-  if (!ids.length) {
-    document.getElementById('plugins').innerHTML = '<div class="empty-state">No plugin state is available yet.</div>';
-  }
-}
-
-function updateSummaryCards(plugins) {
-  var pluginIds = Object.keys(plugins || {});
-  var workerTotal = 0;
-  var inflightTotal = 0;
-  var queueTotal = 0;
-  var completedTotal = 0;
-  var failedTotal = 0;
-  var canceledTotal = 0;
-  pluginIds.forEach(function(id) {
-    var pluginState = plugins[id] || {};
-    if (id === 'jobs') {
-      var summary = pluginState.summary || {};
-      workerTotal += summary.active_workers || 0;
-      inflightTotal += (summary.claimed_jobs || 0) + (summary.running_jobs || 0) + (summary.awaiting_transfers || 0);
-      queueTotal += summary.queued_jobs || 0;
-      completedTotal += summary.completed_jobs || 0;
-      failedTotal += summary.failed_jobs || 0;
-      canceledTotal += summary.canceled_jobs || 0;
+  fetch('/api/state/view/' + encodeURIComponent(id) + '.html', {headers: authHeaders()}).then(async response => {
+    if (response.status === 204) {
+      body.textContent = 'Details are available in Raw state JSON.';
       return;
     }
-    var server = pluginState.server || {};
-    var workers = pluginState.workers || [];
-    workerTotal += workers.length;
-    completedTotal += server.jobs_completed_total || 0;
-    queueTotal += server.scheduler_queue_len || 0;
-    workers.forEach(function(w) {
-      inflightTotal += w.inflight || 0;
+    if (!response.ok) throw new Error('details unavailable');
+    body.innerHTML = await response.text(); // Fragments and renderer scripts are supplied by broker plugins.
+    for (const old of body.querySelectorAll('script')) {
+      const script = document.createElement('script');
+      for (const {name, value} of old.attributes) script.setAttribute(name, value);
+      script.textContent = old.textContent;
+      old.replaceWith(script);
+    }
+    renderPlugin(id, panel);
+  }).catch(() => {
+    const retryButton = document.createElement('button');
+    retryButton.type = 'button';
+    retryButton.textContent = 'Retry loading details';
+    retryButton.addEventListener('click', () => {
+      panels.delete(id);
+      panel.remove();
+      openPlugin(id);
     });
+    body.replaceChildren(retryButton);
   });
-
-  document.getElementById('stat-plugins').textContent = String(pluginIds.length);
-  document.getElementById('stat-plugins-note').textContent = pluginIds.length ? pluginIds.map(pluginDisplayName).join(', ') : 'No plugin state loaded yet.';
-  document.getElementById('stat-workers').textContent = String(workerTotal);
-  document.getElementById('stat-workers-note').textContent = workerTotal ? 'Connected workers plus recent jobs claimers.' : 'No active workers reported.';
-  document.getElementById('stat-inflight').textContent = String(inflightTotal + queueTotal);
-  document.getElementById('stat-inflight-note').textContent = queueTotal ? 'Includes ' + queueTotal + ' queued request' + (queueTotal === 1 ? '' : 's') + ' or waiting job' + (queueTotal === 1 ? '' : 's') + '.' : 'No queued requests or jobs in state.';
-  document.getElementById('stat-completed').textContent = String(completedTotal);
-  document.getElementById('stat-completed-note').textContent = failedTotal || canceledTotal
-    ? 'Completed jobs across plugins. Failed: ' + failedTotal + ', canceled: ' + canceledTotal + '.'
-    : 'Server-reported completed jobs across plugins.';
 }
 
-function update(envelope) {
-  var plugins = envelope.plugins || {};
-  var pluginIds = Object.keys(plugins);
-  var summary = pluginIds.length
-    ? 'Watching ' + pluginIds.length + ' plugin' + (pluginIds.length === 1 ? '' : 's') + ' with live worker and queue state.'
-    : 'No plugin state is currently being reported.';
-  document.getElementById('summary').textContent = summary;
-  var availableSummaries = pluginIds.map(function(id) {
-    var text = pluginSummaryText(id);
-    return text ? (pluginDisplayName(id) + ': ' + text) : '';
-  }).filter(Boolean);
-  document.getElementById('summary-details').textContent = availableSummaries.length
-    ? availableSummaries.join(' | ')
-    : (pluginIds.length
-      ? 'Loaded plugins: ' + pluginIds.map(pluginDisplayName).join(', ')
-      : 'Waiting for plugin descriptors.');
-  document.getElementById('last-updated').textContent = formatRelativeTime(Date.now());
-  updateSummaryCards(plugins);
-  maybeLoadViews(plugins);
-  for (const id of pluginIds) {
-    const fn = window.NFRX && window.NFRX._renderers && window.NFRX._renderers[id];
-    const container = document.getElementById('plugin-' + id);
-    if (container) {
-      const meta = container.querySelector('.plugin-meta');
-      if (meta) renderPluginMeta(meta, id, plugins[id]);
-    }
-    if (typeof fn === 'function' && container) {
-      try {
-        fn(plugins[id], container, envelope);
-        bindCopyLinks(container);
-      } catch (e) {
-        console.error('render', id, e);
-      }
-    }
+function render() {
+  if (!envelope) return;
+  const plugins = envelope.plugins || {};
+  const ids = Object.keys(plugins).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+  let requested = 'overview';
+  try { requested = decodeURIComponent(location.hash.slice(1)) || 'overview'; } catch { /* Ignore invalid fragments. */ }
+  selected = ids.includes(requested) ? requested : 'overview';
+  const links = [['overview', 'Overview'], ...ids.map(id => [id, nameOf(id)])];
+  const signature = JSON.stringify(links);
+  if (signature !== navSignature) {
+    navSignature = signature;
+    byId('views').replaceChildren(...links.map(([id, label]) => {
+      const link = document.createElement('a');
+      link.href = '#' + encodeURIComponent(id);
+      link.dataset.view = id;
+      link.textContent = label;
+      return link;
+    }));
   }
+  for (const link of byId('views').children) {
+    if (link.dataset.view === selected) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  byId('overview').hidden = selected !== 'overview';
+  for (const [id, panel] of panels) {
+    panel.hidden = id !== selected;
+    panel.querySelector('h2').textContent = nameOf(id);
+  }
+  if (selected === 'overview') {
+    renderServices(plugins, ids.filter(id => id !== 'server'));
+    renderWorkers(plugins, ids);
+  } else {
+    openPlugin(selected);
+  }
+  if (byId('raw-details').open) byId('raw-json').textContent = JSON.stringify(envelope, null, 2);
 }
 
-document.getElementById('sort').addEventListener('change', function(e) {
-  sortBy = e.target.value;
-});
+byId('worker-search').addEventListener('input', render);
+byId('worker-filter').addEventListener('change', render);
+byId('sort').addEventListener('change', render);
+byId('raw-details').addEventListener('toggle', render);
+window.addEventListener('hashchange', render);
+setInterval(updateTime, 1000);
 
 async function connect() {
-  setStreamState('Connecting to live stream', '');
+  clearTimeout(retry);
+  if (stream) stream.abort();
+  const controller = new AbortController();
+  stream = controller;
+  const options = {headers: authHeaders(), signal: controller.signal};
+  if (!envelope) setConnection('Connecting', '');
   try {
-    const resp = await authorizedFetch('/api/state/stream');
-    if (!resp.ok || !resp.body) {
-      throw new Error('stream unavailable: ' + resp.status);
+    const response = await fetch('/api/state/stream', options);
+    if (response.status === 401 || response.status === 403) {
+      setConnection('Access token required', 'error');
+      byId('access-token').hidden = false;
+      return;
     }
-    setStreamState('Live stream connected', 'live');
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = '';
-    while (true) {
-      const result = await reader.read();
-      if (result.done) break;
-      buf += decoder.decode(result.value, { stream: true });
-      const lines = buf.split('\n');
-      buf = lines.pop();
-      lines.forEach(function(line) {
-        if (line.startsWith('data:')) {
-          try {
-            const data = JSON.parse(line.slice(5));
-            update(data);
-          } catch (err) {
-            console.error('parse', err);
-          }
+    if (!response.ok || !response.body) throw new Error('stream unavailable');
+    byId('access-token').hidden = true;
+    if (!Object.keys(descriptors).length) {
+      fetch('/api/state/descriptors', options).then(async res => {
+        if (res.ok) {
+          descriptors = await res.json();
+          render();
         }
-      });
+      }).catch(() => {});
     }
-  } catch (err) {
-    console.error('stream', err);
-    setStreamState('Reconnecting after stream error', 'error');
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, {stream: true});
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        let snapshot;
+        try { snapshot = JSON.parse(line.slice(5)); } catch { continue; }
+        if (!snapshot?.plugins || controller.signal.aborted) continue;
+        envelope = snapshot;
+        lastUpdated = Date.now();
+        retryDelay = 1000;
+        setConnection('Live', 'live');
+        updateTime();
+        render();
+      }
+    }
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    console.error('State stream', error);
   }
-  setTimeout(connect, 1000);
+  if (controller.signal.aborted) return;
+  setConnection('Reconnecting', 'error');
+  retry = setTimeout(connect, retryDelay);
+  retryDelay = Math.min(15000, retryDelay * 2);
 }
 
-tryLoadToken();
-
-(async function loadDescriptors() {
-  try {
-    const resp = await authorizedFetch('/api/state/descriptors');
-    if (resp.status === 200) {
-      descriptors = await resp.json();
-    }
-  } catch (e) {
-    console.error('descriptors', e);
-  }
-})();
+byId('access-token').addEventListener('click', () => {
+  const next = prompt('Access token:');
+  if (!next?.trim()) return;
+  token = next.trim();
+  const secure = location.protocol === 'https:' ? '; Secure' : '';
+  document.cookie = 'nfrx_token=' + encodeURIComponent(token) + '; Path=/; SameSite=Lax; Max-Age=2592000' + secure;
+  retryDelay = 1000;
+  connect();
+});
 
 connect();
 </script>
