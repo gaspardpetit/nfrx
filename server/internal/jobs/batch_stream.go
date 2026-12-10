@@ -34,6 +34,8 @@ type batchStreams struct {
 	idle      *time.Timer
 	active    int
 	revision  uint64
+	pong      uint64
+	pongRev   uint64
 	changed   chan struct{}
 	transfers map[uuid.UUID]*batchTransfer
 }
@@ -205,6 +207,7 @@ func (r *Registry) handleBatchOutput(w http.ResponseWriter, req *http.Request) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	seen := make(map[uuid.UUID]uint64)
+	var seenPong uint64
 	write := func(frame batchFrame) error {
 		_ = control.SetWriteDeadline(time.Now().Add(batchStreamGrace))
 		if err := writeBatchFrame(w, frame); err != nil {
@@ -216,6 +219,10 @@ func (r *Registry) handleBatchOutput(w http.ResponseWriter, req *http.Request) {
 		stream.mu.Lock()
 		changed := stream.changed
 		frames := make([]batchFrame, 0, stream.active)
+		if stream.pongRev > seenPong {
+			seenPong = stream.pongRev
+			frames = append(frames, batchFrame{kind: framePing, offset: stream.pong})
+		}
 		for id, item := range stream.transfers {
 			if item.outbound.kind != 0 && item.revision > seen[id] {
 				seen[id] = item.revision
@@ -244,7 +251,16 @@ func (r *Registry) handleBatchOutput(w http.ResponseWriter, req *http.Request) {
 
 func (r *Registry) processBatchFrame(batch *jobBatch, stream *batchStreams, frame batchFrame) bool {
 	if frame.kind == framePing {
-		return frame.id == uuid.Nil && frame.offset == 0 && len(frame.data) == 0
+		if frame.id != uuid.Nil || len(frame.data) != 0 {
+			return false
+		}
+		if frame.offset != 0 {
+			stream.mu.Lock()
+			stream.pong = frame.offset
+			stream.pongRev = stream.signalLocked()
+			stream.mu.Unlock()
+		}
+		return true
 	}
 	if frame.id == uuid.Nil || (frame.kind != frameData && len(frame.data) != 0) {
 		return false
@@ -329,11 +345,15 @@ func (r *Registry) runBatchTransfer(stream *batchStreams, item *batchTransfer) {
 }
 
 func (s *batchStreams) publishLocked(item *batchTransfer, kind frameKind, offset uint64, data []byte) {
-	s.revision++
-	item.revision = s.revision
+	item.revision = s.signalLocked()
 	item.outbound = batchFrame{kind: kind, id: item.id, offset: offset, data: data}
+}
+
+func (s *batchStreams) signalLocked() uint64 {
+	s.revision++
 	close(s.changed)
 	s.changed = make(chan struct{})
+	return s.revision
 }
 
 func (s *batchStreams) consumeFrame(frame batchFrame) bool {

@@ -156,12 +156,19 @@ func TestBatchStreamsResumeAndInterleave(t *testing.T) {
 	out := openStreamTestOutput(t, client, path+"/output"+streamID)
 	defer func() { _ = out.Body.Close() }()
 	in := openStreamTestInput(t, client, path+"/input"+streamID)
+	in.send(t, framePing, uuid.Nil, 42, nil)
+	if pong := readStreamTestFrame(t, out.Body, uuid.Nil, framePing); pong.offset != 42 {
+		t.Fatalf("input probe was not echoed on output: %+v", pong)
+	}
 	in.send(t, frameOpenUpload, a, 0, nil)
 	in.send(t, frameOpenUpload, b, 0, nil)
 	// Credits may arrive in either order.
 	credits := map[uuid.UUID]uint64{}
 	for len(credits) < 2 {
 		frame, err := readBatchFrame(out.Body)
+		if err == nil && frame.kind == framePing {
+			continue
+		}
 		if err != nil || frame.kind != frameCredit {
 			t.Fatalf("expected initial credit, got %+v, %v", frame, err)
 		}
@@ -197,6 +204,9 @@ func TestBatchStreamsResumeAndInterleave(t *testing.T) {
 	credits = map[uuid.UUID]uint64{}
 	for len(credits) < 2 {
 		frame, err := readBatchFrame(out.Body)
+		if err == nil && frame.kind == framePing {
+			continue
+		}
 		if err != nil || frame.kind != frameCredit {
 			t.Fatalf("expected replayed credit, got %+v, %v", frame, err)
 		}

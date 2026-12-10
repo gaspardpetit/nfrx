@@ -596,7 +596,7 @@ independent of frame boundaries.
 | 7 Credit | Broker to client | Next upload offset the broker can accept. Send one Data or End at that offset. |
 | 8 Upload done | Broker to client | The payload transfer completed. Offset is the total byte count. |
 | 9 Transfer error | Broker to client | The channel failed. Body is a UTF-8 error code. |
-| 10 Ping | Both | Keep-alive. Zero UUID, offset, and length. |
+| 10 Ping | Both | Zero UUID and length. An offset of zero is a keep-alive. The broker echoes a nonzero client probe offset on output so the client can detect a stalled input connection. |
 
 Reopen a dropped request with the **same stream ID**. There may be one active
 connection per direction. If a previous connection is still detaching, the
