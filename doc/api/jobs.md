@@ -490,6 +490,60 @@ X-User-Roles: <client_role>
 
 ---
 
+## Batch jobs
+
+Submit a list of ordinary Jobs API descriptors in one request. For example, to
+send two already-split PDF pages to OCR workers:
+
+```sh
+curl -X POST "$NFRX_BASE_URL/api/jobs/batches" \
+  -H "Authorization: Bearer $NFRX_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "max_active_jobs": 8,
+    "jobs": [
+      {"client_reference": "page-0", "type": "ocr.extract", "metadata": {"content_type": "application/pdf", "page_indices": [0]}},
+      {"client_reference": "page-1", "type": "ocr.extract", "metadata": {"content_type": "application/pdf", "page_indices": [1]}}
+    ]
+  }'
+```
+
+The broker returns `202` with a `batch_id` and a snapshot of all items. Each
+descriptor needs a unique `client_reference` within the batch. The broker accepts
+1 to 1,000 descriptors in a JSON body of up to 1 MiB. The admission window,
+`max_active_jobs`, defaults to 8 and can be set from 1 to 64. Queued and claimed
+jobs both count toward the window. When a job becomes terminal, the next
+descriptor is admitted. Worker claims and affinity rules apply as usual.
+
+- `GET /api/jobs/batches/{batch_id}` returns all items and the batch counts.
+- `GET /api/jobs/batches/{batch_id}/events` opens one SSE stream for the batch.
+  A `snapshot` event contains all items. Later `update` events contain the current
+  counts and only changed items. Updates may coalesce. Merge them in order by
+  `client_reference`. On reconnect, use the new full snapshot.
+- An admitted item has a `job_id` and is also visible through the ordinary Jobs
+  endpoints. Its job view contains `batch_id` and `client_reference`. Pending
+  items have no job ID.
+- Each item's `payloads` and `results` maps describe its existing transfer
+  channels. Serve the corresponding page or collect its result using the
+  channel's method and URL. Handle transfers concurrently and deduplicate by
+  `channel_id` across updates and reconnects. The batch request itself carries
+  descriptors only.
+- A batch is `completed` once every item is terminal. Inspect the individual
+  statuses or counts for failures and cancellations. To retry a failed item,
+  submit its descriptor again in a new job or batch.
+
+`POST /api/jobs/batches/{batch_id}/cancel` cancels pending and unfinished items
+while preserving terminal outcomes. Canceling an individual job through its
+ordinary endpoint affects only that item and frees a place in the window.
+Cancellation closes unpaired transfer channels. Paired transfers can finish,
+and existing workers see a conflict if they try to advance a canceled job.
+
+The batch SSE stream governs inactivity for its admitted jobs. If the last
+watcher disconnects, or none connects after submission, the batch expires after
+`JOBS_CLIENT_TTL`. Reconnect within that grace period to resume. A terminal batch
+and its jobs remain available for one hour. The broker holds up to 64 batches
+in memory, including retained terminal batches. A restart clears them.
+
 ## Status values
 
 Workers should use these job states when calling `/status`:

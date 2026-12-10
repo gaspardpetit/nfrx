@@ -11,6 +11,62 @@ const (
 	BearerAuthScopes = "BearerAuth.Scopes"
 )
 
+// Defines values for JobBatchViewStatus.
+const (
+	Canceled  JobBatchViewStatus = "canceled"
+	Completed JobBatchViewStatus = "completed"
+	Running   JobBatchViewStatus = "running"
+)
+
+// JobBatchCreateRequest defines model for JobBatchCreateRequest.
+type JobBatchCreateRequest struct {
+	Jobs          []JobBatchDescriptor `json:"jobs"`
+	MaxActiveJobs *int                 `json:"max_active_jobs,omitempty"`
+}
+
+// JobBatchDescriptor defines model for JobBatchDescriptor.
+type JobBatchDescriptor struct {
+	ClientReference string                  `json:"client_reference"`
+	Metadata        *map[string]interface{} `json:"metadata,omitempty"`
+	Priority        *int                    `json:"priority,omitempty"`
+	Type            string                  `json:"type"`
+	WorkerGroup     *string                 `json:"worker_group,omitempty"`
+	WorkerId        *string                 `json:"worker_id,omitempty"`
+}
+
+// JobBatchItem defines model for JobBatchItem.
+type JobBatchItem struct {
+	ClaimedWorkerGroup *string                  `json:"claimed_worker_group,omitempty"`
+	ClaimedWorkerId    *string                  `json:"claimed_worker_id,omitempty"`
+	ClientReference    string                   `json:"client_reference"`
+	Error              *JobError                `json:"error,omitempty"`
+	JobId              *string                  `json:"job_id,omitempty"`
+	Payloads           *map[string]TransferInfo `json:"payloads,omitempty"`
+	Progress           *map[string]interface{}  `json:"progress,omitempty"`
+	Results            *map[string]TransferInfo `json:"results,omitempty"`
+	Status             string                   `json:"status"`
+	Type               string                   `json:"type"`
+}
+
+// JobBatchView defines model for JobBatchView.
+type JobBatchView struct {
+	Active        int                `json:"active"`
+	BatchId       string             `json:"batch_id"`
+	CancelCode    *string            `json:"cancel_code,omitempty"`
+	Canceled      int                `json:"canceled"`
+	Completed     int                `json:"completed"`
+	Failed        int                `json:"failed"`
+	Items         []JobBatchItem     `json:"items"`
+	MaxActiveJobs int                `json:"max_active_jobs"`
+	Pending       int                `json:"pending"`
+	Revision      int64              `json:"revision"`
+	Status        JobBatchViewStatus `json:"status"`
+	Total         int                `json:"total"`
+}
+
+// JobBatchViewStatus defines model for JobBatchView.Status.
+type JobBatchViewStatus string
+
 // JobClaimRequest defines model for JobClaimRequest.
 type JobClaimRequest struct {
 	MaxWaitSeconds *int      `json:"max_wait_seconds,omitempty"`
@@ -60,8 +116,10 @@ type JobStatusUpdateRequest struct {
 
 // JobView defines model for JobView.
 type JobView struct {
+	BatchId            *string                  `json:"batch_id,omitempty"`
 	ClaimedWorkerGroup *string                  `json:"claimed_worker_group,omitempty"`
 	ClaimedWorkerId    *string                  `json:"claimed_worker_id,omitempty"`
+	ClientReference    *string                  `json:"client_reference,omitempty"`
 	CreatedAt          time.Time                `json:"created_at"`
 	Error              *JobError                `json:"error,omitempty"`
 	Id                 string                   `json:"id"`
@@ -109,8 +167,19 @@ type TransferRequestResponse struct {
 	WriterUrl  *string                 `json:"writer_url,omitempty"`
 }
 
+// GetApiJobsStreamParams defines parameters for GetApiJobsStream.
+type GetApiJobsStreamParams struct {
+	// Types Optional comma-separated list of accepted job types.
+	Types       *string `form:"types,omitempty" json:"types,omitempty"`
+	WorkerId    *string `form:"worker_id,omitempty" json:"worker_id,omitempty"`
+	WorkerGroup *string `form:"worker_group,omitempty" json:"worker_group,omitempty"`
+}
+
 // PostApiJobsJSONRequestBody defines body for PostApiJobs for application/json ContentType.
 type PostApiJobsJSONRequestBody = JobCreateRequest
+
+// PostApiJobsBatchesJSONRequestBody defines body for PostApiJobsBatches for application/json ContentType.
+type PostApiJobsBatchesJSONRequestBody = JobBatchCreateRequest
 
 // PostApiJobsClaimJSONRequestBody defines body for PostApiJobsClaim for application/json ContentType.
 type PostApiJobsClaimJSONRequestBody = JobClaimRequest

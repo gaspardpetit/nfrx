@@ -143,15 +143,37 @@ func (r *Registry) Close(id string, err error) {
 	}
 }
 
+// CancelPending releases a channel that has not paired a reader with a
+// writer. Once paired, the writer owns the copy and closes the channel.
+func (r *Registry) CancelPending(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ch := r.channels[id]
+	if ch == nil {
+		return
+	}
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	if ch.reader != nil && ch.writer != nil {
+		return
+	}
+	delete(r.channels, id)
+	ch.timer.Stop()
+	ch.closeLocked(ErrClosed)
+}
+
 func (ch *channel) close(err error) {
 	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	ch.closeLocked(err)
+}
+
+func (ch *channel) closeLocked(err error) {
 	if ch.closed {
-		ch.mu.Unlock()
 		return
 	}
 	ch.closed = true
 	ch.err = err
-	ch.mu.Unlock()
 	close(ch.done)
 }
 

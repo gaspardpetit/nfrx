@@ -17,9 +17,24 @@ type ServerInterface interface {
 	// Create a job
 	// (POST /api/jobs)
 	PostApiJobs(w http.ResponseWriter, r *http.Request)
+	// Submit a bounded batch of ordinary Jobs API jobs
+	// (POST /api/jobs/batches)
+	PostApiJobsBatches(w http.ResponseWriter, r *http.Request)
+	// Get a complete batch snapshot
+	// (GET /api/jobs/batches/{batch_id})
+	GetApiJobsBatchesBatchId(w http.ResponseWriter, r *http.Request, batchId string)
+	// Cancel pending and unfinished batch items
+	// (POST /api/jobs/batches/{batch_id}/cancel)
+	PostApiJobsBatchesBatchIdCancel(w http.ResponseWriter, r *http.Request, batchId string)
+	// Stream initial batch state and changed items
+	// (GET /api/jobs/batches/{batch_id}/events)
+	GetApiJobsBatchesBatchIdEvents(w http.ResponseWriter, r *http.Request, batchId string)
 	// Claim the next queued job
 	// (POST /api/jobs/claim)
 	PostApiJobsClaim(w http.ResponseWriter, r *http.Request)
+	// Stream compatible queued jobs for a worker
+	// (GET /api/jobs/stream)
+	GetApiJobsStream(w http.ResponseWriter, r *http.Request, params GetApiJobsStreamParams)
 	// Get job status
 	// (GET /api/jobs/{job_id})
 	GetApiJobsJobId(w http.ResponseWriter, r *http.Request, jobId string)
@@ -68,9 +83,39 @@ func (_ Unimplemented) PostApiJobs(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// Submit a bounded batch of ordinary Jobs API jobs
+// (POST /api/jobs/batches)
+func (_ Unimplemented) PostApiJobsBatches(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Get a complete batch snapshot
+// (GET /api/jobs/batches/{batch_id})
+func (_ Unimplemented) GetApiJobsBatchesBatchId(w http.ResponseWriter, r *http.Request, batchId string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Cancel pending and unfinished batch items
+// (POST /api/jobs/batches/{batch_id}/cancel)
+func (_ Unimplemented) PostApiJobsBatchesBatchIdCancel(w http.ResponseWriter, r *http.Request, batchId string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Stream initial batch state and changed items
+// (GET /api/jobs/batches/{batch_id}/events)
+func (_ Unimplemented) GetApiJobsBatchesBatchIdEvents(w http.ResponseWriter, r *http.Request, batchId string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // Claim the next queued job
 // (POST /api/jobs/claim)
 func (_ Unimplemented) PostApiJobsClaim(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Stream compatible queued jobs for a worker
+// (GET /api/jobs/stream)
+func (_ Unimplemented) GetApiJobsStream(w http.ResponseWriter, r *http.Request, params GetApiJobsStreamParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -172,6 +217,107 @@ func (siw *ServerInterfaceWrapper) PostApiJobs(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r.WithContext(ctx))
 }
 
+// PostApiJobsBatches operation middleware
+func (siw *ServerInterfaceWrapper) PostApiJobsBatches(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostApiJobsBatches(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// GetApiJobsBatchesBatchId operation middleware
+func (siw *ServerInterfaceWrapper) GetApiJobsBatchesBatchId(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	var err error
+
+	// ------------- Path parameter "batch_id" -------------
+	var batchId string
+
+	err = runtime.BindStyledParameterWithLocation("simple", false, "batch_id", runtime.ParamLocationPath, chi.URLParam(r, "batch_id"), &batchId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "batch_id", Err: err})
+		return
+	}
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetApiJobsBatchesBatchId(w, r, batchId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// PostApiJobsBatchesBatchIdCancel operation middleware
+func (siw *ServerInterfaceWrapper) PostApiJobsBatchesBatchIdCancel(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	var err error
+
+	// ------------- Path parameter "batch_id" -------------
+	var batchId string
+
+	err = runtime.BindStyledParameterWithLocation("simple", false, "batch_id", runtime.ParamLocationPath, chi.URLParam(r, "batch_id"), &batchId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "batch_id", Err: err})
+		return
+	}
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostApiJobsBatchesBatchIdCancel(w, r, batchId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// GetApiJobsBatchesBatchIdEvents operation middleware
+func (siw *ServerInterfaceWrapper) GetApiJobsBatchesBatchIdEvents(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	var err error
+
+	// ------------- Path parameter "batch_id" -------------
+	var batchId string
+
+	err = runtime.BindStyledParameterWithLocation("simple", false, "batch_id", runtime.ParamLocationPath, chi.URLParam(r, "batch_id"), &batchId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "batch_id", Err: err})
+		return
+	}
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetApiJobsBatchesBatchIdEvents(w, r, batchId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r.WithContext(ctx))
+}
+
 // PostApiJobsClaim operation middleware
 func (siw *ServerInterfaceWrapper) PostApiJobsClaim(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -180,6 +326,52 @@ func (siw *ServerInterfaceWrapper) PostApiJobsClaim(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PostApiJobsClaim(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// GetApiJobsStream operation middleware
+func (siw *ServerInterfaceWrapper) GetApiJobsStream(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	var err error
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetApiJobsStreamParams
+
+	// ------------- Optional query parameter "types" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "types", r.URL.Query(), &params.Types)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "types", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "worker_id" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "worker_id", r.URL.Query(), &params.WorkerId)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "worker_id", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "worker_group" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "worker_group", r.URL.Query(), &params.WorkerGroup)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "worker_group", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetApiJobsStream(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -596,7 +788,22 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/jobs", wrapper.PostApiJobs)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/jobs/batches", wrapper.PostApiJobsBatches)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/jobs/batches/{batch_id}", wrapper.GetApiJobsBatchesBatchId)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/jobs/batches/{batch_id}/cancel", wrapper.PostApiJobsBatchesBatchIdCancel)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/jobs/batches/{batch_id}/events", wrapper.GetApiJobsBatchesBatchIdEvents)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/jobs/claim", wrapper.PostApiJobsClaim)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/jobs/stream", wrapper.GetApiJobsStream)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/jobs/{job_id}", wrapper.GetApiJobsJobId)
