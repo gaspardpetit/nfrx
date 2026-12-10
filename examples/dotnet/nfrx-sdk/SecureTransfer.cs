@@ -51,7 +51,7 @@ public static class SecureTransfer
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
         request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
         using var generated = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(7));
-        var cert = new X509Certificate2(generated.Export(X509ContentType.Pfx), (string?)null, X509KeyStorageFlags.Exportable);
+        var cert = X509CertificateLoader.LoadPkcs12(generated.Export(X509ContentType.Pfx), (string?)null, X509KeyStorageFlags.Exportable);
         return new SecureIdentity(cert, cert.ExportCertificatePem());
     }
 

@@ -88,7 +88,7 @@ public sealed class NfrxJobsClient
         string? eventType = null;
         var dataLines = new List<string>();
 
-        while (!reader.EndOfStream && !cancellationToken.IsCancellationRequested)
+        while (!cancellationToken.IsCancellationRequested)
         {
             var line = await reader.ReadLineAsync().ConfigureAwait(false);
             if (line == null)
