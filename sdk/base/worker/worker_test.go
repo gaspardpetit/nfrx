@@ -88,6 +88,29 @@ func TestMetricsSnapshotBasic(t *testing.T) {
 	}
 }
 
+func TestModelSnapshotAggregatesSharedSlotsAndWork(t *testing.T) {
+	reg := NewRegistry()
+	reg.Add(&Worker{ID: "a", Labels: map[string]bool{"chat": true, "embed": true}, MaxConcurrency: 2, InFlight: 1})
+	reg.Add(&Worker{ID: "b", Labels: map[string]bool{"chat": true}, MaxConcurrency: 3, InFlight: 2})
+	metrics := NewMetricsRegistry("", "", "", nil)
+	metrics.RecordJobEnd("a", "chat", time.Millisecond, 10, 5, 0, true, "")
+	metrics.RecordJobEnd("b", "chat", time.Millisecond, 20, 7, 0, true, "")
+	metrics.RecordJobEnd("b", "chat", time.Millisecond, 0, 0, 0, false, "upstream_error")
+	models := metrics.SnapshotWithModels(reg.ModelCapacity(false)).Models
+	if len(models) != 2 {
+		t.Fatalf("unexpected models: %+v", models)
+	}
+	chat := ModelCount{Name: "chat", Workers: 2, AvailableSlots: 2, UsedSlots: 3,
+		CompletedTotal: 2, FailedTotal: 1, InputTokensTotal: 30, OutputTokensTotal: 12}
+	embed := ModelCount{Name: "embed", Workers: 1, AvailableSlots: 1, UsedSlots: 1}
+	if models[0] != chat || models[1] != embed {
+		t.Fatalf("unexpected model aggregates: %+v", models)
+	}
+	if got := reg.ModelCapacity(true)["chat"]; got.AvailableSlots != 0 || got.UsedSlots != 3 {
+		t.Fatalf("unexpected capacity while draining: %+v", got)
+	}
+}
+
 func TestWSRegisterStoresWorkerName(t *testing.T) {
 	reg := NewRegistry()
 	mx := NewMetricsRegistry("test", "", "", func() string { return "" })

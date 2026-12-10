@@ -239,6 +239,29 @@ func (r *Registry) Snapshot() []*Worker {
 	return res
 }
 
+// ModelCapacity sums shared worker slots for each advertised model.
+func (r *Registry) ModelCapacity(draining bool) map[string]ModelCount {
+	models := make(map[string]ModelCount)
+	for _, w := range r.Snapshot() {
+		w.mu.Lock()
+		if !w.closed {
+			free := max(0, w.MaxConcurrency-w.InFlight)
+			if draining {
+				free = 0
+			}
+			for model := range w.Labels {
+				count := models[model]
+				count.Workers++
+				count.AvailableSlots += free
+				count.UsedSlots += w.InFlight
+				models[model] = count
+			}
+		}
+		w.mu.Unlock()
+	}
+	return models
+}
+
 func (r *Registry) PruneExpired(maxAge time.Duration) int {
 	becameEmpty := false
 	var fn func()

@@ -91,7 +91,9 @@ func (p *Plugin) RegisterMetrics(reg spi.MetricsRegistry) {
 
 // RegisterState registers state elements.
 func (p *Plugin) RegisterState(reg spi.StateRegistry) {
-	reg.Add(spi.StateElement{ID: p.ID(), Data: func() any { return p.mxreg.Snapshot() }, HTML: func() string {
+	reg.Add(spi.StateElement{ID: p.ID(), Data: func() any {
+		return p.mxreg.SnapshotWithModels(p.reg.ModelCapacity(p.srvState != nil && p.srvState.IsDraining()))
+	}, HTML: func() string {
 		return `
 <div class="llm-view">
   <style>
@@ -104,6 +106,21 @@ func (p *Plugin) RegisterState(reg spi.StateRegistry) {
     .llm-table .llm-links button { font-size: .82rem; padding: .25rem .45rem; }
     .llm-table .llm-inline { display: block; line-height: 1.35; }
   </style>
+  <h3 id="llm-models-title">Models</h3>
+  <p class="muted">Slots are shared across models on the same worker. Request totals count finished work since broker startup.</p>
+  <div class="table-scroll llm-table-scroll" tabindex="0" role="region" aria-labelledby="llm-models-title">
+    <table class="overview-table llm-table">
+      <thead><tr>
+        <th scope="col">Model</th><th scope="col" class="numeric">Workers</th>
+        <th scope="col" class="numeric">Free slots</th><th scope="col" class="numeric">Used slots</th>
+        <th scope="col" class="numeric">Total finished</th><th scope="col" class="numeric">Completed</th><th scope="col" class="numeric">Failed</th>
+        <th scope="col" class="numeric">Input tokens</th><th scope="col" class="numeric">Output tokens</th>
+      </tr></thead>
+      <tbody class="llm-models"></tbody>
+    </table>
+  </div>
+  <p class="empty llm-models-empty">No models advertised.</p>
+  <h3>Workers</h3>
   <div class="filters llm-toolbar">
     <label>Search <input class="llm-search" type="search" placeholder="Worker or host"></label>
     <label>Sort
@@ -127,6 +144,8 @@ func (p *Plugin) RegisterState(reg spi.StateRegistry) {
   <script>(function(){
     const root = document.currentScript.closest('.llm-view');
     const body = root.querySelector('.llm-workers');
+    const modelBody = root.querySelector('.llm-models');
+    const modelEmpty = root.querySelector('.llm-models-empty');
     const sort = root.querySelector('.llm-sort');
     const search = root.querySelector('.llm-search');
     const empty = root.querySelector('.llm-empty');
@@ -239,6 +258,22 @@ func (p *Plugin) RegisterState(reg spi.StateRegistry) {
       return 0;
     }
 
+    function renderModels(models) {
+      const fragment = document.createDocumentFragment();
+      for (const model of models) {
+        const row = document.createElement('tr');
+        addCell(row, 'name llm-runtime', true).textContent = model.name;
+        for (const value of [model.workers, model.available_slots, model.used_slots,
+          model.completed_total + model.failed_total, model.completed_total, model.failed_total,
+          model.input_tokens_total, model.output_tokens_total]) {
+          addCell(row, 'numeric').textContent = count(value);
+        }
+        fragment.append(row);
+      }
+      modelBody.replaceChildren(fragment);
+      modelEmpty.hidden = models.length > 0;
+    }
+
     function render() {
       const needle = search.value.trim().toLowerCase();
       const list = workers.filter(w => !needle || [w.name, w.id, w.host_info?.hostname]
@@ -268,6 +303,7 @@ func (p *Plugin) RegisterState(reg spi.StateRegistry) {
     sort.addEventListener('change', render);
     const section = root.closest('[data-plugin-id]');
     window.NFRX.registerRenderer(section?.dataset.pluginId || 'llm', state => {
+      renderModels(state.models || []);
       workers = state.workers || [];
       render();
     });

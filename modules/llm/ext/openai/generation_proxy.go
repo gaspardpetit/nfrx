@@ -105,7 +105,6 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 		start := time.Now()
 		headersSent := false
 		bytesSent := false
-		success := false
 		var errMsg string
 		var sseBuf string
 		var bodyBuf []byte
@@ -260,6 +259,10 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 			if worker != nil {
 				worker.RemoveJob(reqID)
 				dur := time.Since(start)
+				success := outcome == activity.Completed
+				if !success && errMsg == "" {
+					errMsg = code
+				}
 				metrics.RecordJobEnd(worker.ID(), meta.Model, dur, tokensIn, tokensOut, 0, success, errMsg)
 				metrics.SetWorkerStatus(worker.ID(), spi.StatusIdle)
 				basemetrics.RecordComplete("llm", "worker", spec.operationName, meta.Model, func() string {
@@ -431,8 +434,6 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 						}
 						errMsg = m.Error.Message
 						logx.Log.Error().Str("request_id", logID).Str("worker_id", worker.ID()).Str("worker_name", worker.Name()).Str("model", meta.Model).Str("error_code", m.Error.Code).Str("error", m.Error.Message).Str("path", spec.endpointPath).Msg("upstream error")
-					} else {
-						success = true
 					}
 					if upstreamStatus >= http.StatusBadRequest && errorBytes > 0 {
 						lvl := logx.Log.Warn()
