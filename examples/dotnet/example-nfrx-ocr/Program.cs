@@ -12,7 +12,7 @@ var mediaTypes = paths.Select(path => Path.GetExtension(path).ToLowerInvariant()
     _ => "",
 }).ToArray();
 var pdf = mediaTypes.Length == 1 && mediaTypes[0] == "application/pdf";
-if (paths.Length is < 1 or > 100 || mediaTypes.Contains("")
+if (paths.Length is < 1 or > 1000 || mediaTypes.Contains("")
     || (!pdf && (hasPages || mediaTypes.Contains("application/pdf"))))
 {
     Console.Error.WriteLine("Usage: example-nfrx-ocr [--pages 0,2,4] <document.pdf> OR example-nfrx-ocr <image> [image ...]");
@@ -32,16 +32,21 @@ if (hasPages)
         }
         pages.Add(page);
     }
+    if (pages.Count > 1000)
+    {
+        Console.Error.WriteLine("Select at most 1,000 PDF pages per job.");
+        return 2;
+    }
     metadata["pages"] = pages;
 }
 
 try
 {
-    const long maxBytes = 23 * 1024 * 1024;
+    const long maxBytes = 50_000_000;
     var sizes = paths.Select(path => new FileInfo(path).Length).ToArray();
     if (sizes.Any(size => size <= 0 || size > maxBytes) || sizes.Sum() > maxBytes)
     {
-        Console.Error.WriteLine("Inputs must be nonempty and fit within the 23 MiB OCR payload limit.");
+        Console.Error.WriteLine("Inputs must be nonempty and fit within the 50 MB OCR payload limit.");
         return 2;
     }
 
@@ -66,7 +71,7 @@ try
     }
     if (payload.Length > maxBytes)
     {
-        Console.Error.WriteLine("The OCR payload exceeds 23 MiB including multipart headers.");
+        Console.Error.WriteLine("The OCR payload exceeds 50 MB including multipart headers.");
         return 2;
     }
 

@@ -32,7 +32,9 @@ dotnet run --project examples/dotnet/example-nfrx-ocr -- page-1.png page-2.jpg
 
 Page indices start at zero. The sample also accepts PNG, JPEG, and WebP files.
 Several images are submitted as ordered parts of one job. The worker accepts
-up to 100 images and a 23 MiB payload, including multipart delimiters and headers.
+up to 1,000 PDF pages or images and a 50 MB payload (50,000,000 bytes),
+including multipart delimiters and headers. The full PDF must fit within
+those limits even when selecting individual pages.
 
 Both samples write JSON to standard output and job diagnostics to standard error.
 These two samples use standard Jobs transfers. The secure Jobs samples in the
