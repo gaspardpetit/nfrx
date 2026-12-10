@@ -33,7 +33,7 @@ func addSSETool(s *server.MCPServer) {
 // TestCompatibility_StreamableHTTP_JSON ensures JSON responses round-trip.
 func TestCompatibility_StreamableHTTP_JSON(t *testing.T) {
 	mcpServer := server.NewMCPServer("test", "1.0", server.WithToolCapabilities(false))
-	httpServer := server.NewTestStreamableHTTPServer(mcpServer)
+	httpServer := httptest.NewServer(server.NewStreamableHTTPServer(mcpServer, server.WithStateful(true)))
 	defer httpServer.Close()
 
 	cfg := Config{Order: []string{"http"}, InitTimeout: 5 * time.Second}
@@ -55,7 +55,7 @@ func TestCompatibility_StreamableHTTP_JSON(t *testing.T) {
 func TestCompatibility_StreamableHTTP_SSE(t *testing.T) {
 	mcpServer := server.NewMCPServer("test", "1.0", server.WithToolCapabilities(false))
 	addSSETool(mcpServer)
-	httpServer := server.NewTestStreamableHTTPServer(mcpServer)
+	httpServer := httptest.NewServer(server.NewStreamableHTTPServer(mcpServer, server.WithStateful(true)))
 	defer httpServer.Close()
 
 	cfg := Config{Order: []string{"http"}, InitTimeout: 5 * time.Second}
@@ -88,7 +88,7 @@ func TestCompatibility_StreamableHTTP_SSE(t *testing.T) {
 // TestCompatibility_StreamableHTTP_Stateless works with stateless servers.
 func TestCompatibility_StreamableHTTP_Stateless(t *testing.T) {
 	mcpServer := server.NewMCPServer("test", "1.0", server.WithToolCapabilities(false))
-	httpServer := server.NewTestStreamableHTTPServer(mcpServer, server.WithStateLess(true))
+	httpServer := httptest.NewServer(server.NewStreamableHTTPServer(mcpServer, server.WithStateLess(true)))
 	defer httpServer.Close()
 
 	cfg := Config{Order: []string{"http"}, InitTimeout: 5 * time.Second}
