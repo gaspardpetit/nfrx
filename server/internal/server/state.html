@@ -39,6 +39,7 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+#activity[data-view="jobs"] .generation-column { display: none; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 a { color: var(--accent); }
 button, select, input { font: inherit; }
@@ -382,11 +383,11 @@ button:disabled { opacity: .55; cursor: default; }
       <div class="table-scroll activity-scroll" tabindex="0" role="region" aria-labelledby="activity-title">
         <table class="overview-table activity-table">
           <thead><tr>
-            <th scope="col">Request</th><th scope="col">Status</th><th scope="col">Tier</th>
+            <th scope="col">Request</th><th scope="col">Status</th><th scope="col" class="generation-column">Tier</th>
             <th scope="col">Received</th><th scope="col">Finished</th>
             <th scope="col" class="numeric">Queue wait</th><th scope="col" class="numeric">Processing time</th>
-            <th scope="col" class="numeric">Tokens</th>
-            <th scope="col" class="numeric" title="Output tokens per second over broker processing time">Output tok/s</th>
+            <th scope="col" class="numeric generation-column">Tokens</th>
+            <th scope="col" class="numeric generation-column" title="Output tokens per second over broker processing time">Output tok/s</th>
             <th scope="col">Worker</th><th scope="col">Client</th>
           </tr></thead>
           <tbody id="activity-rows"></tbody>
@@ -703,7 +704,12 @@ function activityDuration(row, start, end) {
 }
 
 function renderActivity(data) {
-  const signature = JSON.stringify([activityOffset, data]);
+  const jobs = new Map((envelope?.plugins?.jobs?.jobs || []).map(job => [job.id, job]));
+  const jobDetails = data.ongoing.map(request => {
+    const job = request.service === 'jobs' ? jobs.get(request.id) : undefined;
+    return job ? [job.status, job.queue_position] : [];
+  });
+  const signature = JSON.stringify([activityOffset, data, jobDetails]);
   if (signature === activitySignature) return;
   activitySignature = signature;
   const rows = document.createDocumentFragment();
@@ -724,8 +730,15 @@ function renderActivity(data) {
     label.append(id);
     const status = document.createElement('span');
     status.className = 'status';
-    status.textContent = request.status[0].toUpperCase() + request.status.slice(1);
-    status.dataset.tone = {failed: 'error', queued: 'warn', processing: 'live', completed: 'live'}[request.status] || '';
+    const job = request.service === 'jobs' && !request.finished_at ? jobs.get(request.id) : undefined;
+    const jobStatus = {claimed: 'Claimed', awaiting_payload: 'Awaiting payload',
+      running: 'Running', awaiting_result: 'Awaiting result'}[job?.status];
+    status.textContent = jobStatus || (request.status[0].toUpperCase() + request.status.slice(1));
+    if (request.status === 'queued' && job?.status === 'queued' && job.queue_position > 0) {
+      status.textContent += ' #' + job.queue_position;
+    }
+    status.dataset.tone = job?.status?.startsWith('awaiting_') ? 'warn' :
+      {failed: 'error', queued: 'warn', processing: 'live', completed: 'live'}[request.status] || '';
     const statusCell = cell(row, '');
     statusCell.append(status);
     if (request.error_code) {
@@ -734,13 +747,13 @@ function renderActivity(data) {
       error.textContent = request.error_code;
       statusCell.append(error);
     }
-    cell(row, request.tier || '—');
+    cell(row, request.tier || '—', 'generation-column');
     cell(row, request.received_at ? requestDate.format(new Date(request.received_at)) : '—');
     cell(row, request.finished_at ? requestDate.format(new Date(request.finished_at)) : '—');
     activityDuration(row, request.queued_at, request.processing_at || request.finished_at);
     activityDuration(row, request.processing_at, request.finished_at);
     const usage = request.token_usage;
-    const tokens = cell(row, usage ? formatCount(usage.input) + ' in' : '—', 'numeric');
+    const tokens = cell(row, usage ? formatCount(usage.input) + ' in' : '—', 'numeric generation-column');
     if (usage) {
       const output = document.createElement('div');
       output.className = 'muted';
@@ -748,8 +761,15 @@ function renderActivity(data) {
       tokens.append(output);
     }
     const processingMs = Date.parse(request.finished_at) - Date.parse(request.processing_at);
-    cell(row, usage && processingMs > 0 ? (usage.output * 1000 / processingMs).toFixed(1) : '—', 'numeric');
-    cell(row, request.worker_id || '—', 'name');
+    cell(row, usage && processingMs > 0 ? (usage.output * 1000 / processingMs).toFixed(1) : '—', 'numeric generation-column');
+    const worker = cell(row, request.worker_id || '—', 'name');
+    const targets = [request.target_worker, request.target_group && 'Group ' + request.target_group].filter(Boolean);
+    if (targets.length) {
+      const affinity = document.createElement('div');
+      affinity.className = 'muted';
+      affinity.textContent = 'Target ' + targets.join(' · ');
+      worker.append(affinity);
+    }
     const client = cell(row, '', 'identity');
     if (request.user_id) {
       const user = document.createElement('span');
@@ -875,6 +895,7 @@ function render() {
     byId('activity-token').hidden = true;
     byId('activity-status').textContent = 'Loading activity…';
   }
+  byId('activity').dataset.view = selected;
   byId('activity').hidden = !showActivity;
   for (const [id, panel] of panels) {
     panel.hidden = id !== selected;

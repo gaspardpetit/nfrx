@@ -253,7 +253,9 @@ func (r *Registry) HandleCreateJob(w http.ResponseWriter, req *http.Request) {
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
 	}
-	job.activity = activity.Start(req.Context(), activity.Record{ID: job.ID, Service: "jobs", Operation: job.Type})
+	job.activity = activity.Start(req.Context(), activity.Record{
+		ID: job.ID, Service: "jobs", Operation: job.Type, TargetWorker: job.WorkerID, TargetGroup: job.WorkerGroup,
+	})
 	job.activity.Set(activity.Queued, "")
 	r.mu.Lock()
 	r.jobs[job.ID] = job
@@ -1075,142 +1077,84 @@ func (r *Registry) StateHTML() string {
 	return `
 <div class="jobs-view">
   <style>
-    .jobs-view { display: grid; gap: 1rem; }
-    .jobs-summary { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
-    .jobs-card, .jobs-panel { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--panel-strong); }
-    .jobs-card { padding: 0.85rem 0.95rem; }
-    .jobs-k { color: var(--muted); font-size: 0.76rem; letter-spacing: 0.06em; text-transform: uppercase; }
-    .jobs-v { margin-top: 0.28rem; font-size: 1.45rem; font-weight: 700; line-height: 1; }
-    .jobs-sub { margin-top: 0.25rem; color: var(--muted); font-size: 0.84rem; }
-    .jobs-grid { display: grid; gap: 1rem; grid-template-columns: minmax(280px, 0.95fr) minmax(0, 1.4fr); }
-    .jobs-panel { padding: 0.95rem 1rem; }
-    .jobs-panel h4 { margin: 0 0 0.75rem; font-size: 0.96rem; }
-    .jobs-list { display: grid; gap: 0.65rem; }
-    .jobs-row { display: grid; gap: 0.15rem; padding: 0.7rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: rgba(255,255,255,0.04); }
-    .jobs-row-head { display: flex; justify-content: space-between; gap: 0.75rem; align-items: center; }
-    .jobs-id { font-family: var(--mono); font-size: 0.8rem; color: var(--muted); }
-    .jobs-pill { display: inline-flex; align-items: center; padding: 0.16rem 0.46rem; border-radius: 999px; border: 1px solid var(--border); font-size: 0.76rem; color: var(--muted); }
-    .jobs-pill.live { color: var(--ok); }
-    .jobs-pill.warn { color: var(--warn); }
-    .jobs-meta { color: var(--muted); font-size: 0.85rem; line-height: 1.35; }
-    .jobs-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
-    .jobs-table th, .jobs-table td { text-align: left; padding: 0.56rem 0.45rem; border-bottom: 1px solid var(--border); vertical-align: top; }
-    .jobs-table th { color: var(--muted); font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.06em; }
-    .jobs-table td { color: var(--text); }
-    .jobs-table code { font-family: var(--mono); font-size: 0.79rem; }
-    .jobs-empty { color: var(--muted); font-size: 0.9rem; }
-    @media (max-width: 900px) { .jobs-grid { grid-template-columns: 1fr; } }
+    .jobs-view h3 { margin: 0 0 .75rem; }
+    .jobs-view .jobs-queue { margin-bottom: 1.25rem; }
+    .jobs-worker-scroll { max-height: min(55vh, 36rem); }
+    .jobs-worker-scroll thead th { position: sticky; top: 0; z-index: 1; }
   </style>
-  <div class="jobs-summary"></div>
-  <div class="jobs-grid">
-    <section class="jobs-panel">
-      <h4>Active Workers</h4>
-      <div class="jobs-list jobs-workers"></div>
-    </section>
-    <section class="jobs-panel">
-      <h4>Recent Jobs</h4>
-      <div class="jobs-jobs"></div>
-    </section>
+  <h3 id="jobs-queue-title">Queue health</h3>
+  <div class="table-scroll jobs-queue" tabindex="0" role="region" aria-labelledby="jobs-queue-title">
+    <table class="overview-table">
+      <thead><tr>
+        <th scope="col" class="numeric">Queued jobs</th><th scope="col" class="numeric">Oldest queued</th>
+        <th scope="col" class="numeric">Running</th><th scope="col" class="numeric">Awaiting transfer</th>
+        <th scope="col" class="numeric">Avg. queue wait</th><th scope="col" class="numeric">Avg. end-to-end</th>
+        <th scope="col" class="numeric">Completed</th><th scope="col" class="numeric">Failed</th>
+      </tr></thead>
+      <tbody><tr class="jobs-summary"></tr></tbody>
+    </table>
   </div>
+  <h3 id="jobs-worker-title">Workers</h3>
+  <div class="table-scroll jobs-worker-scroll" tabindex="0" role="region" aria-labelledby="jobs-worker-title">
+    <table class="overview-table">
+      <thead><tr>
+        <th scope="col">Worker</th><th scope="col">Status</th><th scope="col">Group</th>
+        <th scope="col">Job types</th><th scope="col">Claim mode</th>
+        <th scope="col" class="numeric">Claim streams</th><th scope="col">Last seen</th>
+      </tr></thead>
+      <tbody class="jobs-workers"></tbody>
+    </table>
+  </div>
+  <p class="empty jobs-empty" hidden>No recent worker claim activity.</p>
   <script>(function(){
-    function esc(v){ return String(v == null ? '' : v).replace(/[&<>"]/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]; }); }
-    function rel(ts){
-      if (!ts) return 'never';
-      var d = Math.max(0, Math.round((Date.now() - new Date(ts).getTime())/1000));
-      if (d < 5) return 'just now';
-      if (d < 60) return d + 's ago';
-      if (d < 3600) return Math.floor(d/60) + 'm ago';
-      return Math.floor(d/3600) + 'h ago';
+    const root = document.currentScript.closest('.jobs-view');
+    const summary = root.querySelector('.jobs-summary');
+    const workers = root.querySelector('.jobs-workers');
+    const empty = root.querySelector('.jobs-empty');
+    const number = new Intl.NumberFormat();
+    function duration(ms) {
+      if (ms < 1000) return number.format(Math.round(ms)) + ' ms';
+      if (ms < 60000) return (ms / 1000).toFixed(1) + ' s';
+      if (ms < 3600000) return (ms / 60000).toFixed(1) + ' min';
+      return (ms / 3600000).toFixed(1) + ' h';
     }
-    function secs(v){
-      v = Number(v || 0);
-      if (!isFinite(v) || v <= 0) return '0s';
-      if (v < 60) return Math.round(v) + 's';
-      if (v < 3600) return Math.floor(v/60) + 'm';
-      return Math.floor(v/3600) + 'h';
+    function cell(row, value, className, heading) {
+      const node = document.createElement(heading ? 'th' : 'td');
+      if (heading) node.scope = 'row';
+      if (className) node.className = className;
+      node.textContent = value;
+      row.append(node);
+      return node;
     }
-    function dur(ms){
-      ms = Number(ms || 0);
-      if (!isFinite(ms) || ms <= 0) return '0ms';
-      if (ms < 1000) return Math.round(ms) + 'ms';
-      var s = ms / 1000;
-      if (s < 60) return s.toFixed(s < 10 ? 1 : 0) + 's';
-      var m = s / 60;
-      if (m < 60) return m.toFixed(m < 10 ? 1 : 0) + 'm';
-      return (m / 60).toFixed(1) + 'h';
-    }
-    function statusTone(s){
-      s = String(s || '').toLowerCase();
-      if (s === 'running' || s === 'claimed') return 'live';
-      if (s === 'awaiting_payload' || s === 'awaiting_result' || s === 'queued') return 'warn';
-      return '';
-    }
-    function render(state, container){
-      state = state || {};
-      var summary = state.summary || {};
-      var workers = state.workers || [];
-      var jobs = state.jobs || [];
-      var summaryHost = container.querySelector('.jobs-summary');
-      if (summaryHost) {
-        summaryHost.innerHTML = [
-          ['Active Workers', summary.active_workers || 0, 'Seen in the last minute'],
-          ['Queued Users', summary.queued_jobs || 0, 'Clients waiting for a worker claim'],
-          ['Oldest Queue', secs(summary.oldest_queued_seconds), 'Age of the oldest queued job'],
-          ['Running', summary.running_jobs || 0, 'Currently processing'],
-          ['Awaiting Transfer', summary.awaiting_transfers || 0, 'Payload or result handoff'],
-          ['Completed', summary.completed_jobs || 0, 'Successful jobs since boot'],
-          ['Failed', summary.failed_jobs || 0, 'Failed jobs since boot'],
-          ['Avg Queue Wait', dur(summary.avg_queue_wait_ms), 'Average claim delay since boot'],
-          ['Avg End-to-End', dur(summary.avg_end_to_end_ms), 'Average created-to-terminal time']
-        ].map(function(card){
-          return '<article class="jobs-card"><div class="jobs-k">'+card[0]+'</div><div class="jobs-v">'+card[1]+'</div><div class="jobs-sub">'+card[2]+'</div></article>';
-        }).join('');
+    window.NFRX.registerRenderer('jobs', state => {
+      const health = state.summary || {};
+      const queued = health.queued_jobs || 0;
+      summary.replaceChildren();
+      for (const value of [number.format(queued), queued ? duration((health.oldest_queued_seconds || 0) * 1000) : '—',
+        number.format(health.running_jobs || 0), number.format(health.awaiting_transfers || 0),
+        duration(health.avg_queue_wait_ms || 0), duration(health.avg_end_to_end_ms || 0),
+        number.format(health.completed_jobs || 0), number.format(health.failed_jobs || 0)]) {
+        cell(summary, value, 'numeric');
       }
-      var workersHost = container.querySelector('.jobs-workers');
-      if (workersHost) {
-        if (!workers.length) {
-          workersHost.innerHTML = '<div class="jobs-empty">No recent worker claim activity.</div>';
-        } else {
-          workersHost.innerHTML = workers.map(function(w){
-            var name = w.worker_id || '(group only)';
-            var group = w.worker_group || 'none';
-            var tone = w.active ? 'live' : 'warn';
-            return '<div class="jobs-row">' +
-              '<div class="jobs-row-head"><strong>'+esc(name)+'</strong><span class="jobs-pill '+tone+'">'+(w.active ? 'active' : 'recent')+'</span></div>' +
-              '<div class="jobs-id">'+esc(group)+'</div>' +
-              '<div class="jobs-meta">mode '+esc(w.last_claim_mode || 'unknown')+' | seen '+esc(rel(w.last_seen_at))+(w.stream_count ? ' | streams '+esc(w.stream_count) : '')+'</div>' +
-              '<div class="jobs-meta">last job '+esc(w.last_job_id || 'none')+(w.types && w.types.length ? ' | types '+esc(w.types.join(', ')) : '')+'</div>' +
-            '</div>';
-          }).join('');
-        }
+      const rows = document.createDocumentFragment();
+      for (const worker of state.workers || []) {
+        const row = document.createElement('tr');
+        cell(row, worker.worker_id || 'Group only', 'name', true);
+        const status = document.createElement('span');
+        status.className = 'status';
+        status.dataset.tone = worker.active ? 'live' : 'warn';
+        status.textContent = worker.active ? 'Active' : 'Recent';
+        cell(row, '').append(status);
+        cell(row, worker.worker_group || '—');
+        cell(row, worker.types?.join(', ') || '—', 'name');
+        cell(row, worker.last_claim_mode || '—');
+        cell(row, number.format(worker.stream_count || 0), 'numeric');
+        cell(row, worker.last_seen_at ? new Date(worker.last_seen_at).toLocaleString() : '—');
+        rows.append(row);
       }
-      var jobsHost = container.querySelector('.jobs-jobs');
-      if (jobsHost) {
-        if (!jobs.length) {
-          jobsHost.innerHTML = '<div class="jobs-empty">No jobs recorded yet.</div>';
-        } else {
-          jobsHost.innerHTML = '<table class="jobs-table"><thead><tr><th>Status</th><th>Type</th><th>Affinity</th><th>Claimed By</th><th>Updated</th></tr></thead><tbody>' +
-            jobs.map(function(j){
-              var affinity = (j.worker_id || '-') + ' / ' + (j.worker_group || '-');
-              var claimed = (j.claimed_worker_id || '-') + ' / ' + (j.claimed_worker_group || '-');
-              var status = j.status || '';
-              var extra = j.queue_position ? ' #' + j.queue_position : '';
-              return '<tr>' +
-                '<td><span class="jobs-pill '+statusTone(status)+'">'+esc(status + extra)+'</span></td>' +
-                '<td><div>'+esc(j.type || '')+'</div><code>'+esc(j.id || '')+'</code></td>' +
-                '<td>'+esc(affinity)+'</td>' +
-                '<td>'+esc(claimed)+'</td>' +
-                '<td>'+esc(rel(j.updated_at))+'</td>' +
-              '</tr>';
-            }).join('') +
-            '</tbody></table>';
-        }
-      }
-    }
-    if (!window.NFRX) window.NFRX = { _renderers:{}, registerRenderer:function(id,fn){ this._renderers[id]=fn; } };
-    var section = (document.currentScript && document.currentScript.closest('section')) || null;
-    var id = (section && section.dataset && section.dataset.pluginId) || 'jobs';
-    window.NFRX.registerRenderer(id, function(state, container){ render(state, container); });
+      workers.replaceChildren(rows);
+      empty.hidden = workers.children.length > 0;
+    });
   })();</script>
 </div>`
 }

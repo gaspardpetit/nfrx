@@ -37,6 +37,8 @@ type TokenUsage struct {
 }
 
 type Record struct {
+	TargetWorker string      `json:"target_worker,omitempty"`
+	TargetGroup  string      `json:"target_group,omitempty"`
 	Service      string      `json:"service,omitempty"`
 	ID           string      `json:"id"`
 	Operation    string      `json:"operation"`
@@ -148,6 +150,8 @@ func Start(ctx context.Context, record Record) *Request {
 	record.Status = Received
 	record.UserID, record.ClientIP = data.userID, data.clientIP
 	record.Model = clip(record.Model)
+	record.TargetWorker = clip(record.TargetWorker)
+	record.TargetGroup = clip(record.TargetGroup)
 	record.Operation = clip(record.Operation)
 	s.active[record.ID] = record
 	return &Request{store: s, id: record.ID}
