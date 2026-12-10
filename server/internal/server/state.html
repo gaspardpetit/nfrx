@@ -96,12 +96,18 @@ h2 { font-size: 1.1rem; }
 .empty { color: var(--muted); padding: .9rem 1rem; }
 .plugin-body { padding: 0 1rem 1rem; }
 .copy-link { display: inline-flex; gap: .32rem; align-items: center; }
-.activity-details { font-size: .85rem; }
-.activity-details summary { color: var(--accent); cursor: pointer; }
-.activity-details dl { margin: .5rem 0 0; white-space: normal; overflow-wrap: anywhere; max-width: 16rem; }
-.activity-details dt { color: var(--muted); }
-.activity-details dd { margin: 0 0 .35rem; font-family: var(--mono); }
-.activity-pagination { display: flex; gap: .5rem; align-items: center; }
+.activity-scroll { max-height: min(65vh, 44rem); }
+.activity-table thead th { position: sticky; top: 0; z-index: 1; }
+.activity-table .request-name { min-width: 11rem; }
+.activity-table .request-id {
+  display: block; max-width: 14rem; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; color: var(--muted); font: .72rem/1.5 var(--mono);
+}
+.activity-table .identity {
+  max-width: 15rem; white-space: normal; overflow-wrap: anywhere; font: .8rem/1.4 var(--mono);
+}
+.activity-table .identity .client-ip { display: block; color: var(--muted); }
+.activity-pagination { display: flex; justify-content: end; gap: .5rem; align-items: center; padding: .65rem 1rem; border-top: 1px solid var(--border); }
 button:disabled { opacity: .55; cursor: default; }
 .raw { margin-top: 1rem; color: var(--muted); }
 .raw summary { cursor: pointer; }
@@ -364,36 +370,29 @@ button:disabled { opacity: .55; cursor: default; }
   <section id="activity" aria-label="Client activity" hidden>
     <section class="panel" aria-labelledby="activity-title">
       <div class="panel-head">
-        <h2 id="activity-title">Ongoing requests</h2>
+        <h2 id="activity-title">Requests</h2>
         <div class="connection">
           <span id="activity-status" role="status">Loading activity…</span>
           <button id="activity-token" type="button" hidden>Operator token</button>
         </div>
       </div>
-      <div class="table-scroll" tabindex="0" role="region" aria-labelledby="activity-title">
-        <table class="overview-table activity-table" aria-label="Ongoing requests">
-          <thead><tr><th scope="col">Request</th><th scope="col">Status</th><th scope="col">Tier</th><th scope="col">Received</th><th scope="col">Queue wait</th><th scope="col">Processing time</th><th scope="col">Worker</th><th scope="col">Details</th></tr></thead>
-          <tbody id="activity-ongoing"></tbody>
+      <div class="table-scroll activity-scroll" tabindex="0" role="region" aria-labelledby="activity-title">
+        <table class="overview-table activity-table">
+          <thead><tr>
+            <th scope="col">Request</th><th scope="col">Status</th><th scope="col">Tier</th>
+            <th scope="col">Received</th><th scope="col">Finished</th>
+            <th scope="col" class="numeric">Queue wait</th><th scope="col" class="numeric">Processing time</th>
+            <th scope="col">Worker</th><th scope="col">Client</th>
+          </tr></thead>
+          <tbody id="activity-rows"></tbody>
         </table>
       </div>
-      <p id="activity-ongoing-note" class="empty" hidden></p>
-    </section>
-    <section class="panel" aria-labelledby="activity-finished-title">
-      <div class="panel-head">
-        <h2 id="activity-finished-title">Finished requests</h2>
-        <div class="activity-pagination" id="activity-pagination" hidden>
-          <span id="activity-range" class="muted"></span>
-          <button type="button" id="activity-newer">Newer</button>
-          <button type="button" id="activity-older">Older</button>
-        </div>
+      <p id="activity-note" class="empty" hidden></p>
+      <div class="activity-pagination" id="activity-pagination" hidden>
+        <span id="activity-range" class="muted"></span>
+        <button type="button" id="activity-newer">Newer</button>
+        <button type="button" id="activity-older">Older</button>
       </div>
-      <div class="table-scroll" tabindex="0" role="region" aria-labelledby="activity-finished-title">
-        <table class="overview-table activity-table" aria-label="Finished requests">
-          <thead><tr><th scope="col">Request</th><th scope="col">Status</th><th scope="col">Tier</th><th scope="col">Finished</th><th scope="col">Queue wait</th><th scope="col">Processing time</th><th scope="col">Worker</th><th scope="col">Details</th></tr></thead>
-          <tbody id="activity-finished"></tbody>
-        </table>
-      </div>
-      <p id="activity-finished-note" class="empty" hidden></p>
     </section>
   </section>
 
@@ -698,71 +697,69 @@ function activityDuration(row, start, end) {
   if (start && !end) column.dataset.start = start;
 }
 
-function renderActivityRows(id, requests, finished) {
-  const body = byId(id);
-  const opened = new Set(Array.from(body.querySelectorAll('details[open]'), details => details.dataset.requestId));
-  const focused = body.contains(document.activeElement) ? document.activeElement.closest('details')?.dataset.requestId : '';
-  let nextFocus;
+function renderActivity(data) {
+  const signature = JSON.stringify([activityOffset, data]);
+  if (signature === activitySignature) return;
+  activitySignature = signature;
   const rows = document.createDocumentFragment();
-  for (const request of requests) {
+  for (const request of [...data.ongoing, ...data.finished]) {
     const row = document.createElement('tr');
     const operation = operationNames[request.operation] || request.operation;
-    const label = cell(row, operation, 'name', true);
+    const label = cell(row, operation, 'name request-name', true);
     if (request.model) {
       const model = document.createElement('div');
       model.className = 'muted';
       model.textContent = request.model;
       label.append(model);
     }
+    const id = document.createElement('code');
+    id.className = 'request-id';
+    id.textContent = request.id;
+    id.title = request.id;
+    label.append(id);
     const status = document.createElement('span');
     status.className = 'status';
     status.textContent = request.status[0].toUpperCase() + request.status.slice(1);
-    cell(row, '').append(status);
     status.dataset.tone = {failed: 'error', queued: 'warn', processing: 'live', completed: 'live'}[request.status] || '';
+    const statusCell = cell(row, '');
+    statusCell.append(status);
+    if (request.error_code) {
+      const error = document.createElement('div');
+      error.className = 'muted';
+      error.textContent = request.error_code;
+      statusCell.append(error);
+    }
     cell(row, request.tier || '—');
-    const date = finished ? request.finished_at : request.received_at;
-    cell(row, date ? requestDate.format(new Date(date)) : '—');
+    cell(row, request.received_at ? requestDate.format(new Date(request.received_at)) : '—');
+    cell(row, request.finished_at ? requestDate.format(new Date(request.finished_at)) : '—');
     activityDuration(row, request.queued_at, request.processing_at || request.finished_at);
     activityDuration(row, request.processing_at, request.finished_at);
     cell(row, request.worker_id || '—', 'name');
-    const details = document.createElement('details');
-    details.className = 'activity-details';
-    details.dataset.requestId = request.id;
-    details.open = opened.has(request.id);
-    const summary = document.createElement('summary');
-    summary.textContent = 'Inspect';
-    if (focused && request.id === focused) nextFocus = summary;
-    const values = document.createElement('dl');
-    for (const [key, value] of [['Request ID', request.id], ['User ID', request.user_id || '—'],
-      ['Client IP', request.client_ip || '—'], ['Error code', request.error_code]]) {
-      if (!value) continue;
-      const term = document.createElement('dt');
-      term.textContent = key;
-      const description = document.createElement('dd');
-      description.textContent = value;
-      values.append(term, description);
+    const client = cell(row, '', 'identity');
+    if (request.user_id) {
+      const user = document.createElement('span');
+      user.textContent = request.user_id;
+      user.title = 'User ID';
+      client.append(user);
     }
-    details.append(summary, values);
-    cell(row, '').append(details);
+    if (request.client_ip) {
+      const ip = document.createElement('span');
+      ip.className = 'client-ip';
+      ip.textContent = request.client_ip;
+      ip.title = 'Client IP';
+      client.append(ip);
+    }
+    if (!request.user_id && !request.client_ip) client.textContent = '—';
     rows.append(row);
   }
-  body.replaceChildren(rows);
-  nextFocus?.focus({preventScroll: true});
-}
-
-function renderActivity(data) {
-  const signature = JSON.stringify([activityOffset, data]);
-  if (signature === activitySignature) return;
-  activitySignature = signature;
-  renderActivityRows('activity-ongoing', data.ongoing, false);
-  renderActivityRows('activity-finished', data.finished, true);
-  const note = byId('activity-ongoing-note');
-  note.hidden = data.ongoing.length > 0 && data.ongoing_total <= data.ongoing.length;
-  note.textContent = data.ongoing.length ? 'Showing the newest ' + data.ongoing.length + ' ongoing requests.' : 'No ongoing requests.';
-  byId('activity-finished-note').hidden = data.finished.length > 0;
-  byId('activity-finished-note').textContent = 'No finished requests in memory.';
+  byId('activity-rows').replaceChildren(rows);
+  const note = byId('activity-note');
+  const isEmpty = data.ongoing.length + data.finished.length === 0;
+  note.hidden = !isEmpty && data.ongoing_total <= data.ongoing.length;
+  note.textContent = isEmpty ? 'No requests recorded.' : 'Showing the newest ' + data.ongoing.length + ' ongoing requests.';
   byId('activity-pagination').hidden = data.finished_total <= 100;
-  byId('activity-range').textContent = (activityOffset + 1) + '–' + (activityOffset + data.finished.length) + ' of ' + formatCount(data.finished_total);
+  byId('activity-range').textContent = 'Finished ' + (activityOffset + 1) + '–' +
+    (activityOffset + data.finished.length) + ' of ' + formatCount(data.finished_total);
   byId('activity-newer').disabled = activityOffset === 0;
   byId('activity-older').disabled = activityOffset + data.finished.length >= data.finished_total;
 }
@@ -784,10 +781,8 @@ async function loadActivity() {
     if (response.status === 401 || response.status === 403 || response.status === 404) {
       status.textContent = response.status === 404 ? 'Client activity is disabled on this broker.' : 'Operator access required.';
       byId('activity-token').hidden = response.status === 404;
-      byId('activity-ongoing').replaceChildren();
-      byId('activity-finished').replaceChildren();
-      byId('activity-ongoing-note').hidden = true;
-      byId('activity-finished-note').hidden = true;
+      byId('activity-rows').replaceChildren();
+      byId('activity-note').hidden = true;
       byId('activity-pagination').hidden = true;
       activitySignature = '';
       return;
