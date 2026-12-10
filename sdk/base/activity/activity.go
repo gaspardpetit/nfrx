@@ -166,6 +166,19 @@ func clip(value string) string {
 	return value
 }
 
+func (r *Request) SetOperation(operation string) {
+	if r == nil || operation == "" {
+		return
+	}
+	s := r.store
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if record, ok := s.active[r.id]; ok {
+		record.Operation = clip(operation)
+		s.active[r.id] = record
+	}
+}
+
 func (r *Request) Set(status Status, workerID string) {
 	if r == nil {
 		return

@@ -1143,18 +1143,6 @@ func (r *Registry) StateHTML() string {
     .jobs-worker-scroll { max-height: min(55vh, 36rem); }
     .jobs-worker-scroll thead th { position: sticky; top: 0; z-index: 1; }
   </style>
-  <h3 id="jobs-queue-title">Queue health</h3>
-  <div class="table-scroll jobs-queue" tabindex="0" role="region" aria-labelledby="jobs-queue-title">
-    <table class="overview-table">
-      <thead><tr>
-        <th scope="col" class="numeric">Queued jobs</th><th scope="col" class="numeric">Oldest queued</th>
-        <th scope="col" class="numeric">Running</th><th scope="col" class="numeric">Awaiting transfer</th>
-        <th scope="col" class="numeric">Avg. queue wait</th><th scope="col" class="numeric">Avg. end-to-end</th>
-        <th scope="col" class="numeric">Completed</th><th scope="col" class="numeric">Failed</th>
-      </tr></thead>
-      <tbody><tr class="jobs-summary"></tr></tbody>
-    </table>
-  </div>
   <h3 id="jobs-types-title">Job types</h3>
   <div class="table-scroll jobs-worker-scroll jobs-queue" tabindex="0" role="region" aria-labelledby="jobs-types-title">
     <table class="overview-table">
@@ -1169,6 +1157,18 @@ func (r *Registry) StateHTML() string {
       <tbody class="jobs-types"></tbody>
     </table>
     <p class="empty jobs-types-empty" hidden>No job types recorded.</p>
+  </div>
+  <h3 id="jobs-queue-title">Queue health</h3>
+  <div class="table-scroll jobs-queue" tabindex="0" role="region" aria-labelledby="jobs-queue-title">
+    <table class="overview-table">
+      <thead><tr>
+        <th scope="col" class="numeric">Queued jobs</th><th scope="col" class="numeric">Oldest queued</th>
+        <th scope="col" class="numeric">Running</th><th scope="col" class="numeric">Awaiting transfer</th>
+        <th scope="col" class="numeric">Avg. queue wait</th><th scope="col" class="numeric">Avg. end-to-end</th>
+        <th scope="col" class="numeric">Completed</th><th scope="col" class="numeric">Failed</th>
+      </tr></thead>
+      <tbody><tr class="jobs-summary"></tr></tbody>
+    </table>
   </div>
   <h3 id="jobs-worker-title">Workers</h3>
   <div class="table-scroll jobs-worker-scroll" tabindex="0" role="region" aria-labelledby="jobs-worker-title">
