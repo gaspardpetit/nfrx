@@ -76,7 +76,8 @@ These apply to the `llm` plugin surface under `/api/llm/*` and are configured vi
 | Variable | Config key | Purpose | Default | CLI flag |
 |----------|------------|---------|---------|----------|
 | `LLM_MAX_PARALLEL_EMBEDDINGS` | `plugin_options.llm.max_parallel_embeddings` | maximum agents to split embeddings across | `8` | `--llm-max-parallel-embeddings` |
-| `LLM_QUEUE_SIZE` | `plugin_options.llm.queue_size` | maximum queued chat requests (0 disables queueing) | `100` | `--llm-queue-size` |
+| `LLM_QUEUE_SIZE` | `plugin_options.llm.queue_size` | maximum queued generation requests (0 disables queueing) | `100` | `--llm-queue-size` |
+| `LLM_FLEX_RESERVE_PERCENT` | `plugin_options.llm.flex_reserve_percent` | minimum percentage of a worker’s slots left free after flex admission, rounded up and clamped to 0–100 | `50` | `--llm-flex-reserve-percent` |
 | `LLM_QUEUE_UPDATE_SECONDS` | `plugin_options.llm.queue_update_seconds` | interval in seconds between SSE status updates for queued streaming requests (0 disables updates) | `10` | `--llm-queue-update-seconds` |
 
 ## nfrx-asr

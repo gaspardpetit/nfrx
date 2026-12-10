@@ -30,7 +30,17 @@ func Descriptor() spi.PluginDescriptor {
 				Type:        spi.ArgInt,
 				Default:     "100",
 				Example:     "0",
-				Description: "Maximum queued chat requests (0 disables)",
+				Description: "Maximum queued generation requests (0 disables)",
+			},
+			{
+				ID:          "flex_reserve_percent",
+				Flag:        "--llm-flex-reserve-percent",
+				Env:         "LLM_FLEX_RESERVE_PERCENT",
+				YAML:        "plugin_options.llm.flex_reserve_percent",
+				Type:        spi.ArgInt,
+				Default:     "50",
+				Example:     "25",
+				Description: "Percentage of each worker's slots that flex requests leave free",
 			},
 			{
 				ID:          "queue_update_seconds",

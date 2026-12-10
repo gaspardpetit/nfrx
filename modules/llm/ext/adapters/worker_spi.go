@@ -1,6 +1,7 @@
 package adapters
 
 import (
+	"errors"
 	"sort"
 	"sync"
 	"time"
@@ -22,6 +23,14 @@ func (w WorkerRef) InFlight() int                         { return w.w.InFlightV
 
 func (w WorkerRef) TryDispatchJob(id string, ch chan interface{}, msg interface{}) bool {
 	return w.w.TryDispatchJob(id, ch, msg)
+}
+
+func (w WorkerRef) TryDispatchJobWithReserve(id string, ch chan interface{}, msg interface{}, reservePercent int) bool {
+	return w.w.TryDispatchJobWithReserve(id, ch, msg, reservePercent)
+}
+
+func (w WorkerRef) CanDispatchWithReserve(reservePercent int) bool {
+	return w.w.CanDispatchWithReserve(reservePercent)
 }
 
 func (w WorkerRef) ReleaseJobSlot()         { w.w.ReleaseJobSlot() }
@@ -154,6 +163,20 @@ func (s Scheduler) PickWorkerWithPreference(model, preferred, excluded string) (
 		return WorkerRef{w}, nil
 	}
 	return s.PickWorker(model)
+}
+
+func (s Scheduler) PickWorkerWithReserve(model, preferred, excluded string, reservePercent int) (spi.WorkerRef, error) {
+	sched, ok := s.s.(interface {
+		PickWorkerWithReserve(string, string, string, int) (*baseworker.Worker, error)
+	})
+	if !ok {
+		return nil, errors.New("worker scheduler does not support flex reserve")
+	}
+	w, err := sched.PickWorkerWithReserve(model, preferred, excluded, reservePercent)
+	if err != nil {
+		return nil, err
+	}
+	return WorkerRef{w}, nil
 }
 
 type Metrics struct{ m *baseworker.MetricsRegistry }

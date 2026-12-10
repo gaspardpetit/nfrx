@@ -457,3 +457,44 @@ func TestGenerationAndRegistryShareInFlightCounter(t *testing.T) {
 		t.Fatalf("in-flight count = %d, want 0", got)
 	}
 }
+
+func TestFlexReserveConcurrentAdmission(t *testing.T) {
+	w := &Worker{ID: "worker", MaxConcurrency: 2, Send: make(chan interface{}, 2), Jobs: make(map[string]chan interface{})}
+	start := make(chan struct{})
+	accepted := make(chan bool, 2)
+	for _, id := range []string{"a", "b"} {
+		go func() {
+			<-start
+			accepted <- w.TryDispatchJobWithReserve(id, make(chan interface{}), struct{}{}, 50)
+		}()
+	}
+	close(start)
+	if first, second := <-accepted, <-accepted; first == second {
+		t.Fatalf("flex admissions = %t, %t, want exactly one", first, second)
+	}
+	if !w.TryDispatchJob("interactive", make(chan interface{}), struct{}{}) {
+		t.Fatal("interactive request could not use reserved slot")
+	}
+}
+
+func TestFlexReserveRoundsUpAndUsesAllOccupancy(t *testing.T) {
+	for _, tc := range []struct {
+		slots, used, reserve int
+		want                 bool
+	}{
+		{1, 0, 50, false},
+		{2, 0, 50, true},
+		{2, 1, 50, false},
+		{3, 0, 50, true},
+		{3, 1, 50, false},
+		{4, 1, 50, true},
+		{4, 2, 50, false},
+		{1, 0, 0, true},
+		{4, 0, 100, false},
+	} {
+		w := &Worker{MaxConcurrency: tc.slots, InFlight: tc.used}
+		if got := w.CanDispatchWithReserve(tc.reserve); got != tc.want {
+			t.Errorf("slots=%d used=%d reserve=%d: eligibility=%t, want %t", tc.slots, tc.used, tc.reserve, got, tc.want)
+		}
+	}
+}

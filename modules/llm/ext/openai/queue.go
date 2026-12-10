@@ -1,12 +1,13 @@
 package openai
 
 import (
+	"slices"
 	"sync"
 
 	baseworker "github.com/gaspardpetit/nfrx/sdk/base/worker"
 )
 
-// CompletionQueue is a simple process-wide FIFO queue for generative LLM requests.
+// CompletionQueue is a process-wide priority queue for generative LLM requests.
 // It tracks length and capacity in the LLM metrics registry for state reporting.
 type CompletionQueue struct {
 	mu    sync.Mutex
@@ -16,8 +17,10 @@ type CompletionQueue struct {
 }
 
 type queuedRequest struct {
-	id    string
-	model string
+	id          string
+	model       string
+	tier        serviceTier
+	canDispatch func() bool
 }
 
 func NewCompletionQueue(mx *baseworker.MetricsRegistry, capacity int) *CompletionQueue {
@@ -38,33 +41,67 @@ func (q *CompletionQueue) SetCapacity(n int) {
 
 // Enter enqueues id if capacity allows; returns 1-based position and ok.
 func (q *CompletionQueue) Enter(id, model string) (int, bool) {
+	return q.enter(queuedRequest{id: id, model: model, tier: tierDefault})
+}
+
+func (q *CompletionQueue) enter(request queuedRequest) (int, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if q.cap <= 0 {
-		return 0, false
-	}
 	if len(q.items) >= q.cap {
 		return 0, false
 	}
-	q.items = append(q.items, queuedRequest{id: id, model: model})
-	if q.mx != nil {
-		q.mx.SetSchedulerQueueLen(len(q.items))
+	pos := len(q.items)
+	for i, item := range q.items {
+		if item.tier > request.tier {
+			pos = i
+			break
+		}
 	}
-	return len(q.items), true
+	q.items = slices.Insert(q.items, pos, request)
+	q.updateLength()
+	return pos + 1, true
+}
+
+// tryDispatch checks priority and reserves worker capacity in one queue
+// critical section so concurrent arrivals cannot bypass eligible queued work.
+func (q *CompletionQueue) tryDispatch(request queuedRequest, dispatch func() bool) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, item := range q.items {
+		if item.id == request.id || item.tier > request.tier {
+			break
+		}
+		if item.canDispatch == nil || item.canDispatch() {
+			return false
+		}
+	}
+	if !dispatch() {
+		return false
+	}
+	q.leaveLocked(request.id)
+	return true
 }
 
 // Leave removes id from queue if present.
 func (q *CompletionQueue) Leave(id string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	for i, v := range q.items {
-		if v.id == id {
-			q.items = append(q.items[:i], q.items[i+1:]...)
-			if q.mx != nil {
-				q.mx.SetSchedulerQueueLen(len(q.items))
-			}
+	q.leaveLocked(id)
+}
+
+func (q *CompletionQueue) leaveLocked(id string) {
+	for i, item := range q.items {
+		if item.id == id {
+			q.items = slices.Delete(q.items, i, i+1)
+			q.updateLength()
 			return
 		}
+	}
+}
+
+func (q *CompletionQueue) updateLength() {
+	if q.mx != nil {
+		q.mx.SetSchedulerQueueLen(len(q.items))
 	}
 }
 

@@ -39,9 +39,13 @@ func (w *Worker) InFlightValue() int { w.mu.Lock(); defer w.mu.Unlock(); return 
 // TryDispatchJob reserves capacity and enqueues a job on the same worker
 // session. This keeps dispatch atomic with disconnect and capacity updates.
 func (w *Worker) TryDispatchJob(id string, ch chan interface{}, msg interface{}) bool {
+	return w.TryDispatchJobWithReserve(id, ch, msg, 0)
+}
+
+func (w *Worker) TryDispatchJobWithReserve(id string, ch chan interface{}, msg interface{}, reservePercent int) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.closed || w.InFlight >= w.MaxConcurrency {
+	if !w.canDispatch(reservePercent) {
 		return false
 	}
 	select {
@@ -52,6 +56,19 @@ func (w *Worker) TryDispatchJob(id string, ch chan interface{}, msg interface{})
 	default:
 		return false
 	}
+}
+
+// canDispatch checks the slots that would remain free after admitting one job.
+func (w *Worker) canDispatch(reservePercent int) bool {
+	slots := w.MaxConcurrency
+	reserved := slots/100*reservePercent + (slots%100*reservePercent+99)/100
+	return !w.closed && w.InFlight < slots-reserved
+}
+
+func (w *Worker) CanDispatchWithReserve(reservePercent int) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.canDispatch(reservePercent)
 }
 
 func (w *Worker) ReleaseJobSlot() {

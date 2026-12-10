@@ -69,6 +69,16 @@ func (s targetedScheduler) PickWorker(model string) (spi.WorkerRef, error) {
 	return best, nil
 }
 
+func (s targetedScheduler) PickWorkerWithReserve(model, _, excluded string, reservePercent int) (spi.WorkerRef, error) {
+	w, err := s.PickWorker(model)
+	if err == nil && w.ID() != excluded {
+		if worker, ok := w.(interface{ CanDispatchWithReserve(int) bool }); ok && worker.CanDispatchWithReserve(reservePercent) {
+			return w, nil
+		}
+	}
+	return nil, errors.New("no worker with flex capacity")
+}
+
 func targetFromRequest(reg spi.WorkerRegistry, r *http.Request) (spi.WorkerRegistry, spi.Scheduler, string) {
 	id := chi.URLParam(r, "id")
 	tr := targetedRegistry{base: reg, targetID: id}
