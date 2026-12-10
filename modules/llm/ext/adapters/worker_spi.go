@@ -13,12 +13,19 @@ type WorkerRef struct{ w *baseworker.Worker }
 
 func (w WorkerRef) ID() string                            { return w.w.ID }
 func (w WorkerRef) Name() string                          { return w.w.Name }
-func (w WorkerRef) SendChan() chan<- interface{}          { return w.w.Send }
+func (w WorkerRef) SendChan() chan<- interface{}          { return w.w.SendChan() }
 func (w WorkerRef) AddJob(id string, ch chan interface{}) { w.w.AddJob(id, ch) }
 func (w WorkerRef) RemoveJob(id string)                   { w.w.RemoveJob(id) }
 func (w WorkerRef) LastHeartbeat() time.Time              { return w.w.LastHeartbeat }
 func (w WorkerRef) PreferredBatchSize() int               { return w.w.PreferredBatchSize }
-func (w WorkerRef) InFlight() int                         { return w.w.InFlight }
+func (w WorkerRef) InFlight() int                         { return w.w.InFlightValue() }
+
+func (w WorkerRef) TryDispatchJob(id string, ch chan interface{}, msg interface{}) bool {
+	return w.w.TryDispatchJob(id, ch, msg)
+}
+
+func (w WorkerRef) ReleaseJobSlot()         { w.w.ReleaseJobSlot() }
+func (w WorkerRef) TrySend(msg interface{}) { w.w.TrySend(msg) }
 
 type WorkerRegistry struct {
 	r         *baseworker.Registry
@@ -134,6 +141,19 @@ func (s Scheduler) PickWorker(model string) (spi.WorkerRef, error) {
 		return nil, err
 	}
 	return WorkerRef{w}, nil
+}
+
+func (s Scheduler) PickWorkerWithPreference(model, preferred, excluded string) (spi.WorkerRef, error) {
+	if sched, ok := s.s.(interface {
+		PickWorkerWithPreference(string, string, string) (*baseworker.Worker, error)
+	}); ok {
+		w, err := sched.PickWorkerWithPreference(model, preferred, excluded)
+		if err != nil {
+			return nil, err
+		}
+		return WorkerRef{w}, nil
+	}
+	return s.PickWorker(model)
 }
 
 type Metrics struct{ m *baseworker.MetricsRegistry }

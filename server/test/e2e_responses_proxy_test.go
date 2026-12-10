@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,8 +15,12 @@ import (
 
 	"sync/atomic"
 
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+
 	llm "github.com/gaspardpetit/nfrx/modules/llm/ext"
 	mcp "github.com/gaspardpetit/nfrx/modules/mcp/ext"
+	ctrl "github.com/gaspardpetit/nfrx/sdk/api/control"
 	"github.com/gaspardpetit/nfrx/sdk/api/spi"
 	wp "github.com/gaspardpetit/nfrx/sdk/base/agent/workerproxy"
 	llmctrl "github.com/gaspardpetit/nfrx/sdk/base/worker"
@@ -148,4 +153,101 @@ func TestE2EResponsesProxy(t *testing.T) {
 	if len(st.Workers) < 1 {
 		t.Fatalf("expected workers in state")
 	}
+}
+
+func TestE2EResponsesPromptCacheAffinity(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cfg := config.ServerConfig{ClientKey: "secret", APIKey: "apikey", RequestTimeout: 5 * time.Second}
+	llmPlugin := llm.New(adapters.ServerState{}, "test", "", "", spi.Options{
+		RequestTimeout: cfg.RequestTimeout, ClientKey: cfg.ClientKey,
+	}, nil)
+	srv := httptest.NewServer(server.New(cfg, serverstate.NewRegistry(), []plugin.Plugin{llmPlugin}))
+	defer srv.Close()
+	wsURL := strings.Replace(srv.URL, "http", "ws", 1) + "/api/llm/connect"
+
+	register := func(id string) *websocket.Conn {
+		t.Helper()
+		conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + cfg.ClientKey}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.CloseNow() })
+		err = wsjson.Write(ctx, conn, ctrl.RegisterMessage{
+			Type: "register", ClientKey: cfg.ClientKey, WorkerID: id, Models: []string{"model"}, MaxConcurrency: 2,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ack ctrl.RegisterAckMessage
+		if err := wsjson.Read(ctx, conn, &ack); err != nil || ack.Type != "register_ack" {
+			t.Fatalf("worker %s registration = %+v, %v", id, ack, err)
+		}
+		return conn
+	}
+
+	const body = `{"model":"model","input":"hello","prompt_cache_key":"opaque-affinity-key"}`
+	dispatch := func(conn *websocket.Conn) (string, <-chan error) {
+		t.Helper()
+		done := make(chan error, 1)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/api/llm/v1/responses", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+		go func() {
+			resp, err := http.DefaultClient.Do(req)
+			if err == nil {
+				_, readErr := io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+				err = readErr
+				if resp.StatusCode != http.StatusOK {
+					err = fmt.Errorf("unexpected HTTP status %d", resp.StatusCode)
+				}
+			}
+			done <- err
+		}()
+		var msg ctrl.HTTPProxyRequestMessage
+		if err := wsjson.Read(ctx, conn, &msg); err != nil {
+			t.Fatal(err)
+		}
+		if msg.Type != "http_proxy_request" || string(msg.Body) != body {
+			t.Fatalf("unexpected proxy request type %q or body", msg.Type)
+		}
+		return msg.RequestID, done
+	}
+
+	complete := func(conn *websocket.Conn, id string, done <-chan error) {
+		t.Helper()
+		if err := wsjson.Write(ctx, conn, ctrl.HTTPProxyResponseHeadersMessage{
+			Type: "http_proxy_response_headers", RequestID: id, Status: http.StatusOK,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := wsjson.Write(ctx, conn, ctrl.HTTPProxyResponseEndMessage{
+			Type: "http_proxy_response_end", RequestID: id,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	alpha := register("alpha")
+	first, firstDone := dispatch(alpha)
+	beta := register("beta")
+	// Alpha is busier than beta, but still has room for the matching request.
+	second, secondDone := dispatch(alpha)
+	// Both of alpha's slots are occupied. The same key now routes to beta.
+	third, thirdDone := dispatch(beta)
+	complete(beta, third, thirdDone)
+	complete(alpha, first, firstDone)
+	complete(alpha, second, secondDone)
+	// Make beta busier while alpha is idle to prove the fallback updated affinity.
+	fourth, fourthDone := dispatch(beta)
+	fifth, fifthDone := dispatch(beta)
+	complete(beta, fourth, fourthDone)
+	complete(beta, fifth, fifthDone)
 }

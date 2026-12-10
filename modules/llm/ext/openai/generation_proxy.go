@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -23,6 +24,7 @@ type generationProxySpec struct {
 	endpointPath      string
 	operationName     string
 	queueStatusWriter generationQueueStatusWriter
+	affinity          *promptAffinity
 }
 
 func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics spi.Metrics, opts Options, queue *CompletionQueue, spec generationProxySpec) http.HandlerFunc {
@@ -41,10 +43,21 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 			return
 		}
 		var meta struct {
-			Model  string `json:"model"`
-			Stream bool   `json:"stream"`
+			Model          string          `json:"model"`
+			Stream         bool            `json:"stream"`
+			PromptCacheKey json.RawMessage `json:"prompt_cache_key"`
 		}
 		_ = json.Unmarshal(body, &meta)
+
+		var key affinityKey
+		useAffinity := false
+		if spec.affinity != nil && len(meta.PromptCacheKey) > 0 {
+			var rawKey string
+			if json.Unmarshal(meta.PromptCacheKey, &rawKey) == nil && len(rawKey) > 0 && len(rawKey) <= maxPromptCacheKeyBytes {
+				key = affinityKey{model: sha256.Sum256([]byte(meta.Model)), digest: sha256.Sum256([]byte(rawKey))}
+				useAffinity = true
+			}
+		}
 
 		reqID := uuid.NewString()
 		logID := chiMiddleware.GetReqID(r.Context())
@@ -93,34 +106,42 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 			}
 		}
 
-		tryDispatch := func() (dispatched bool, worker spi.WorkerRef, ch chan interface{}) {
-			wk, err := sched.PickWorker(meta.Model)
+		tryDispatch := func() (bool, spi.WorkerRef, chan interface{}) {
+			var wk spi.WorkerRef
+			var err error
+			if useAffinity {
+				preferred := spec.affinity.lookup(key, time.Now())
+				wk, err = sched.(affinityScheduler).PickWorkerWithPreference(meta.Model, preferred, "")
+			} else {
+				wk, err = sched.PickWorker(meta.Model)
+			}
 			if err != nil {
 				return false, nil, nil
 			}
 			exact := reg.WorkersForLabel(meta.Model)
+			ch := make(chan interface{}, 16)
+			msg := ctrl.HTTPProxyRequestMessage{Type: "http_proxy_request", RequestID: reqID, Method: http.MethodPost, Path: spec.endpointPath, Headers: headers, Stream: meta.Stream, Body: body}
+			if !enqueueGeneration(reg, wk, reqID, ch, msg) {
+				if !useAffinity {
+					return false, nil, nil
+				}
+				wk, err = sched.(affinityScheduler).PickWorkerWithPreference(meta.Model, "", wk.ID())
+				ch = make(chan interface{}, 16)
+				if err != nil || !enqueueGeneration(reg, wk, reqID, ch, msg) {
+					return false, nil, nil
+				}
+			}
+			if useAffinity {
+				spec.affinity.remember(key, wk.ID(), time.Now())
+			}
 			if len(exact) == 0 {
 				if key, ok := ctrl.AliasKey(meta.Model); ok {
 					logx.Log.Info().Str("event", "alias_fallback").Str("requested_id", meta.Model).Str("alias_key", key).Str("worker_id", wk.ID()).Str("worker_name", wk.Name()).Msg("alias fallback")
 				}
 			}
-			ch = make(chan interface{}, 16)
-			wk.AddJob(reqID, ch)
-			sent := false
-			msg := ctrl.HTTPProxyRequestMessage{Type: "http_proxy_request", RequestID: reqID, Method: http.MethodPost, Path: spec.endpointPath, Headers: headers, Stream: meta.Stream, Body: body}
-			select {
-			case wk.SendChan() <- msg:
-				sent = true
-			default:
-			}
-			if !sent {
-				wk.RemoveJob(reqID)
-				return false, nil, nil
-			}
 			basemetrics.RecordStart("llm", "worker", spec.operationName, meta.Model)
 			metrics.RecordJobStart(wk.ID())
 			metrics.SetWorkerStatus(wk.ID(), spi.StatusWorking)
-			reg.IncInFlight(wk.ID())
 			logx.Log.Info().Str("request_id", logID).Str("worker_id", wk.ID()).Str("worker_name", wk.Name()).Str("model", meta.Model).Bool("stream", meta.Stream).Str("path", spec.endpointPath).Msg("dispatch")
 			return true, wk, ch
 		}
@@ -231,7 +252,11 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 					basemetrics.AddSize("llm", "worker", spec.operationName, meta.Model, "tokens_out", tokensOut)
 					basemetrics.AddSize("llm", "worker", spec.operationName, meta.Model, "tokens_total", tokensIn+tokensOut)
 				}
-				reg.DecInFlight(worker.ID())
+				if reserved, ok := worker.(generationDispatcher); ok {
+					reserved.ReleaseJobSlot()
+				} else {
+					reg.DecInFlight(worker.ID())
+				}
 			}
 		}()
 
@@ -244,20 +269,14 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 		for {
 			select {
 			case <-ctx.Done():
-				select {
-				case worker.SendChan() <- ctrl.HTTPProxyCancelMessage{Type: "http_proxy_cancel", RequestID: reqID}:
-				default:
-				}
+				cancelGeneration(worker, reqID)
 				return
 			case <-timeoutCh:
 				hb := worker.LastHeartbeat()
 				since := time.Since(hb)
 				if since > opts.RequestTimeout {
 					errMsg = "timeout"
-					select {
-					case worker.SendChan() <- ctrl.HTTPProxyCancelMessage{Type: "http_proxy_cancel", RequestID: reqID}:
-					default:
-					}
+					cancelGeneration(worker, reqID)
 					if !headersSent {
 						w.Header().Set("Content-Type", "application/json")
 						w.WriteHeader(http.StatusGatewayTimeout)
@@ -397,6 +416,40 @@ func generationProxyHandler(reg spi.WorkerRegistry, sched spi.Scheduler, metrics
 				}
 			}
 		}
+	}
+}
+
+type generationDispatcher interface {
+	TryDispatchJob(string, chan interface{}, interface{}) bool
+	ReleaseJobSlot()
+	TrySend(interface{})
+}
+
+func enqueueGeneration(reg spi.WorkerRegistry, worker spi.WorkerRef, id string, ch chan interface{}, msg ctrl.HTTPProxyRequestMessage) bool {
+	if dispatcher, ok := worker.(generationDispatcher); ok {
+		return dispatcher.TryDispatchJob(id, ch, msg)
+	}
+	worker.AddJob(id, ch)
+	reg.IncInFlight(worker.ID())
+	select {
+	case worker.SendChan() <- msg:
+		return true
+	default:
+		worker.RemoveJob(id)
+		reg.DecInFlight(worker.ID())
+		return false
+	}
+}
+
+func cancelGeneration(worker spi.WorkerRef, id string) {
+	msg := ctrl.HTTPProxyCancelMessage{Type: "http_proxy_cancel", RequestID: id}
+	if dispatcher, ok := worker.(generationDispatcher); ok {
+		dispatcher.TrySend(msg)
+		return
+	}
+	select {
+	case worker.SendChan() <- msg:
+	default:
 	}
 }
 
