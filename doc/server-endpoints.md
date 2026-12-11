@@ -18,7 +18,7 @@ Endpoints are grouped by functional area.
 | `GET /state` | – | HTML status dashboard (requests an API token when needed). | API key |
 | `GET /api/state` | – | Server state snapshot (JSON envelope). | API key |
 | `GET /api/state/stream` | – | Server state stream (SSE of JSON envelope). | API key |
-| `GET /api/state/activity` | optional `finished_offset` | Current and recent generation requests and Jobs. Up to 100 per group per response. | State API access in redacted mode, or activity operator key or trusted proxy role |
+| `GET /api/state/activity` | optional `finished_offset` | Current and recent generation requests and Jobs. Up to 100 per group per response. | State API access for request rows. Operator key or trusted proxy role for full client identity |
 | `GET /api/state/view/{id}.html` | Path `{id}` | Returns plugin-provided HTML fragment for state view. | API key |
 
 JSON envelope shape:
@@ -39,17 +39,17 @@ JSON envelope shape:
   in `ACTIVITY_TRUSTED_PROXIES` supplies `X-User-Name` and `X-User-Roles`.
   Configure the proxy to overwrite both headers with the authenticated session's
   values. Viewer identity is rendered in the uncached page.
-- Set `ACTIVITY_STATE_ACCESS=true` to enable a redacted feed under the same
-  access policy as `/api/state`. The broker leaves caller IDs and IP addresses
-  out of the activity store and API, and the dashboard hides the Client column.
-  This mode takes precedence over the activity operator settings. If nginx
-  provides the access policy, keep the broker port private to the proxy.
-- For an operator-only feed with caller identity, leave
-  `ACTIVITY_STATE_ACCESS` unset and configure `ACTIVITY_API_KEY` or
-  `ACTIVITY_HTTP_ROLES`. Use a distinct operator key. Operator roles and the
-  overwritten `X-User-Id` and `X-Real-IP` headers are accepted only from peers in
-  `ACTIVITY_TRUSTED_PROXIES`. With nginx forwarding over IPv4 loopback, set
-  `ACTIVITY_TRUSTED_PROXIES=127.0.0.1`.
+- Request Log rows follow the `/api/state` access policy by default. They
+  include request timing, routing, status, and a masked client network. If nginx supplies the access
+  policy, keep the broker port private to the proxy.
+- The broker only captures caller IDs and full IP addresses when
+  `ACTIVITY_API_KEY` or `ACTIVITY_HTTP_ROLES` is configured. Only viewers
+  authorized by a distinct operator key or a matching role from
+  `ACTIVITY_TRUSTED_PROXIES` receive those fields. Other dashboard viewers
+  receive those same rows with user IDs omitted and client IPs reduced to
+  IPv4 /24 (for example `192.0.2.xxx`) or IPv6 /48. When nginx
+  forwards over IPv4 loopback, set `ACTIVITY_TRUSTED_PROXIES=127.0.0.1` for
+  trusted operator roles and forwarded client identity headers.
 - Activity is kept locally in memory. The broker tracks up to 10,000 ongoing records and retains up to 10,000 finished records for at most 24 hours. It records status transitions for Chat Completions, Responses, and Jobs, and excludes payloads, response content, credentials, and cache keys. One scrolling table lists ongoing requests first, newest received first, followed by finished requests ordered by most recent finish. A broker restart clears the feed.
 
 Notes:

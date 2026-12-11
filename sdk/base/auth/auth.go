@@ -55,7 +55,8 @@ func ExtractBearer(r *http.Request) string {
 
 func CheckSecret(token, expected string) bool { return expected == "" || token == expected }
 
-func hasAnyAllowedRole(header string, allowed []string) bool {
+// HasAnyAllowedRole matches a comma-separated proxy role header against allowed roles.
+func HasAnyAllowedRole(header string, allowed []string) bool {
 	if header == "" || len(allowed) == 0 {
 		return false
 	}

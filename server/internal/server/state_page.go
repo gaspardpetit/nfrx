@@ -13,10 +13,10 @@ import (
 var stateHTML string
 
 // StatePageHandler serves the embedded state page.
-func StatePageHandler(activityStateAccess bool, proxies activity.Proxies) http.HandlerFunc {
+func StatePageHandler(operatorTokenAvailable bool, proxies activity.Proxies) http.HandlerFunc {
 	page := stateHTML
-	if activityStateAccess {
-		page = strings.Replace(page, `id="activity" data-access=""`, `id="activity" data-access="state"`, 1)
+	if operatorTokenAvailable {
+		page = strings.Replace(page, `data-operator-token="false"`, `data-operator-token="true"`, 1)
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

@@ -11,7 +11,7 @@ import (
 
 func TestStatePageViewerUsesTrustedProxyHeaders(t *testing.T) {
 	handler := New(config.ServerConfig{
-		ActivityStateAccess: true, ActivityTrustedProxies: []string{"127.0.0.1"},
+		ActivityTrustedProxies: []string{"127.0.0.1"},
 	}, nil, nil)
 	for _, tc := range []struct {
 		peer    string

@@ -22,7 +22,7 @@ func BearerAnyOrRolesMiddleware(secrets []string, allowedRoles []string) spi.Mid
 				next.ServeHTTP(w, r)
 				return
 			}
-			if hasAnyAllowedRole(r.Header.Get("X-User-Roles"), allowedRoles) {
+			if HasAnyAllowedRole(r.Header.Get("X-User-Roles"), allowedRoles) {
 				next.ServeHTTP(w, r)
 				return
 			}

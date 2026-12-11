@@ -25,9 +25,8 @@ The server optionally reads settings from a YAML config file. Defaults:
 | `CLIENT_KEY` | — | shared key clients must present when registering | unset | `--client-key` |
 | `API_HTTP_ROLES` | `api_http_roles` | comma separated roles that grant API access via `X-User-Roles` | unset | `--api-http-roles` |
 | `CLIENT_HTTP_ROLES` | `client_http_roles` | comma separated roles that grant client connect via `X-User-Roles` | unset | `--client-http-roles` |
-| `ACTIVITY_STATE_ACCESS` | `activity_state_access` | enable client activity with the same authorization as `/api/state` and omit caller IDs and IP addresses | `false` | – |
-| `ACTIVITY_API_KEY` | `activity_api_key` | separate bearer key for client activity operators | unset | – |
-| `ACTIVITY_HTTP_ROLES` | `activity_http_roles` | comma-separated operator roles accepted from trusted proxies | unset | – |
+| `ACTIVITY_API_KEY` | `activity_api_key` | optional bearer key for viewing caller IDs and IP addresses | unset | – |
+| `ACTIVITY_HTTP_ROLES` | `activity_http_roles` | optional roles allowed to view caller IDs and IP addresses via trusted proxies | unset | – |
 | `ACTIVITY_TRUSTED_PROXIES` | `activity_trusted_proxies` | comma-separated peer IPs or CIDRs allowed to supply dashboard viewer identity, activity identity, and operator role headers | unset | – |
 | `REQUEST_TIMEOUT` | — | seconds without worker or MCP activity before timing out a request | `120` | `--request-timeout` |
 | `DRAIN_TIMEOUT` | — | time to wait for in-flight requests on shutdown | `5m` | `--drain-timeout` |
