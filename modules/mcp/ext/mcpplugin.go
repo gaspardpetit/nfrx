@@ -132,7 +132,7 @@ func (p *Plugin) RegisterState(reg spi.StateRegistry) {
     window.NFRX.registerRenderer('mcp', state => {
       fillTable('workers', (state.clients || []).map(worker => [
         worker.name && worker.name !== worker.id ? worker.name + ' · ' + worker.id : worker.id,
-        worker.inflight > 0 ? 'Active' : 'Idle', worker.inflight || 0,
+        worker.inflight > 0 ? 'Working' : 'Idle', worker.inflight || 0,
         Object.entries(worker.functions || {}).filter(([, count]) => count > 0)
           .map(([method, count]) => method + ' (' + number.format(count) + ')').join(', ') || '—',
       ]));

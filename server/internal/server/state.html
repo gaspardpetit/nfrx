@@ -367,7 +367,7 @@ button:disabled { opacity: .55; cursor: default; }
           <h3><a></a></h3>
           <div class="table-scroll" tabindex="0" role="region">
             <table class="overview-table">
-              <thead><tr><th scope="col">Worker</th><th scope="col">Status</th><th class="numeric" scope="col" data-worker-load>Load</th><th class="numeric" scope="col" data-worker-telemetry>CPU</th><th class="numeric" scope="col" data-worker-telemetry>GPU</th><th class="numeric" scope="col" data-worker-telemetry>RAM</th><th scope="col">Last seen</th></tr></thead>
+              <thead><tr><th scope="col">Worker</th><th scope="col">Status</th><th class="numeric" scope="col" data-worker-load>Load</th><th class="numeric" scope="col" data-worker-telemetry>CPU</th><th class="numeric" scope="col" data-worker-telemetry>GPU</th><th class="numeric" scope="col" data-worker-telemetry>RAM</th><th scope="col" data-worker-last-seen>Last seen</th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
@@ -529,6 +529,9 @@ function normalizedWorker(service, worker) {
     status = worker.last_error ? 'Error' : {gone: 'Offline', not_ready: 'Not ready', draining: 'Draining'}[status];
     tone = status === 'Draining' ? 'warn' : 'error';
     attention = true;
+  } else if (service === 'mcp') {
+    status = worker.inflight > 0 ? 'Working' : 'Idle';
+    tone = 'live';
   } else if (status === 'working' || worker.inflight > 0) {
     status = 'Working';
     tone = 'live';
@@ -576,15 +579,18 @@ function renderWorkers(plugins, ids) {
     if (worker.last_error) statusLabel.title = worker.last_error;
     cell(row, '').append(statusLabel);
     const used = formatCount(worker.inflight);
-    const limit = worker.max_concurrency;
+    const showTelemetry = service !== 'jobs' && service !== 'mcp';
+    const limit = showTelemetry ? worker.max_concurrency : undefined;
     cell(row, Number.isFinite(limit) ? used + ' / ' + limit : used, 'numeric');
-    if (service !== 'jobs') {
+    if (showTelemetry) {
       cell(row, percentage(worker.host_cpu_percent), 'numeric');
       cell(row, percentage(worker.host_gpu_percent), 'numeric');
       cell(row, percentage(worker.host_ram_used_percent), 'numeric');
     }
-    const lastSeen = cell(row, relativeTime(seen));
-    if (seen) lastSeen.title = new Date(seen).toLocaleString();
+    if (service !== 'mcp') {
+      const lastSeen = cell(row, relativeTime(seen));
+      if (seen) lastSeen.title = new Date(seen).toLocaleString();
+    }
     if (!rowsByService.has(service)) rowsByService.set(service, document.createDocumentFragment());
     rowsByService.get(service).append(row);
   }
@@ -607,10 +613,11 @@ function renderWorkers(plugins, ids) {
       link.textContent = nameOf(id);
       link.href = '#' + encodeURIComponent(id);
       group.querySelector('.table-scroll').setAttribute('aria-labelledby', heading.id);
-      if (id === 'jobs') {
+      if (id === 'jobs' || id === 'mcp') {
         group.querySelector('[data-worker-load]').textContent = 'In flight';
         for (const column of group.querySelectorAll('[data-worker-telemetry]')) column.remove();
       }
+      if (id === 'mcp') group.querySelector('[data-worker-last-seen]').remove();
       workerGroups.set(id, group);
     }
     group.querySelector('tbody').replaceChildren(rows);
