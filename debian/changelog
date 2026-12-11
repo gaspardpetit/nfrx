@@ -1,4 +1,18 @@
-nfrx (0.10.2-1ubuntu1) UNRELEASED; urgency=medium
+nfrx (0.10.3-1ubuntu1) UNRELEASED; urgency=medium
+
+  * Release: v0.10.3 —
+    https://github.com/gaspardpetit/nfrx/releases/tag/v0.10.3
+  * ## What's Changed
+  * * Feat/jobs worker inflight by @gaspardpetit in
+    https://github.com/gaspardpetit/nfrx/pull/283
+  *
+  *
+  * **Full Changelog**:
+    https://github.com/gaspardpetit/nfrx/compare/v0.10.2...v0.10.3
+
+ -- CI <ci@example.invalid>  Fri, 11 Dec 2026 10:50:15 +0000
+
+nfrx (0.10.3-1) unstable; urgency=medium
 
   * Release: v0.10.2 —
     https://github.com/gaspardpetit/nfrx/releases/tag/v0.10.2
@@ -9,8 +23,9 @@ nfrx (0.10.2-1ubuntu1) UNRELEASED; urgency=medium
   *
   * **Full Changelog**:
     https://github.com/gaspardpetit/nfrx/compare/v0.10.1...v0.10.2
+  *
 
- -- CI <ci@example.invalid>  Thu, 10 Dec 2026 06:19:06 +0000
+ -- CI <ci@example.invalid>  Fri, 11 Dec 2026 10:50:15 +0000
 
 nfrx (0.10.2-1) unstable; urgency=medium
 
