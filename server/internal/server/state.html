@@ -367,7 +367,7 @@ button:disabled { opacity: .55; cursor: default; }
           <h3><a></a></h3>
           <div class="table-scroll" tabindex="0" role="region">
             <table class="overview-table">
-              <thead><tr><th scope="col">Worker</th><th scope="col">Status</th><th class="numeric" scope="col" data-worker-load>Load</th><th class="numeric" scope="col" data-worker-telemetry>CPU</th><th class="numeric" scope="col" data-worker-telemetry>GPU</th><th class="numeric" scope="col" data-worker-telemetry>RAM</th><th scope="col" data-worker-last-seen>Last seen</th></tr></thead>
+              <thead><tr><th scope="col">Worker</th><th scope="col">Status</th><th class="numeric" scope="col" data-worker-load>Load</th><th class="numeric" scope="col" data-job-errors>Errors</th><th class="numeric" scope="col" data-worker-telemetry>CPU</th><th class="numeric" scope="col" data-worker-telemetry>GPU</th><th class="numeric" scope="col" data-worker-telemetry>RAM</th><th scope="col" data-worker-last-seen>Last seen</th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
@@ -557,7 +557,7 @@ function renderWorkers(plugins, ids) {
   });
   const score = ({worker}) => {
     if (sort === 'busyness') return (worker.inflight || 0) / (worker.max_concurrency || 1);
-    if (sort === 'errors') return worker.failures_total || 0;
+    if (sort === 'errors') return (worker.failures_total || 0) + (worker.abandoned_jobs || 0);
     if (sort === 'completed') return worker.processed_total || 0;
     if (sort === 'oldest' || sort === 'youngest') {
       return (sort === 'oldest' ? -1 : 1) * (Date.parse(worker.connected_at) || 0);
@@ -582,6 +582,12 @@ function renderWorkers(plugins, ids) {
     const showTelemetry = service !== 'jobs' && service !== 'mcp';
     const limit = showTelemetry ? worker.max_concurrency : undefined;
     cell(row, Number.isFinite(limit) ? used + ' / ' + limit : used, 'numeric');
+    if (service === 'jobs') {
+      const failed = worker.failures_total || 0;
+      const abandoned = worker.abandoned_jobs || 0;
+      const errors = cell(row, formatCount(failed + abandoned), 'numeric');
+      errors.title = formatCount(failed) + ' failed, ' + formatCount(abandoned) + ' abandoned';
+    }
     if (showTelemetry) {
       cell(row, percentage(worker.host_cpu_percent), 'numeric');
       cell(row, percentage(worker.host_gpu_percent), 'numeric');
@@ -617,6 +623,7 @@ function renderWorkers(plugins, ids) {
         group.querySelector('[data-worker-load]').textContent = 'In flight';
         for (const column of group.querySelectorAll('[data-worker-telemetry]')) column.remove();
       }
+      if (id !== 'jobs') group.querySelector('[data-job-errors]').remove();
       if (id === 'mcp') group.querySelector('[data-worker-last-seen]').remove();
       workerGroups.set(id, group);
     }

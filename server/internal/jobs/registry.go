@@ -94,6 +94,8 @@ type WorkerActivity struct {
 	Types         []string
 	StreamCount   int
 	InFlight      int
+	FailuresTotal uint64
+	AbandonedJobs uint64
 }
 
 type jobStats struct {
@@ -183,6 +185,8 @@ type WorkerActivityView struct {
 	Types         []string `json:"types,omitempty"`
 	StreamCount   int      `json:"stream_count,omitempty"`
 	InFlight      int      `json:"inflight"`
+	FailuresTotal uint64   `json:"failures_total"`
+	AbandonedJobs uint64   `json:"abandoned_jobs"`
 	Active        bool     `json:"active"`
 }
 
@@ -873,8 +877,8 @@ func (r *Registry) expireJobIfIdle(jobID string) {
 		r.mu.Unlock()
 		return
 	}
-	r.setJobStatusLocked(job, StatusCanceled, time.Now())
 	job.Error = &JobError{Code: "client_inactive", Message: "client inactive"}
+	r.setJobStatusLocked(job, StatusCanceled, time.Now())
 	view := r.viewLocked(job)
 	r.mu.Unlock()
 
@@ -968,6 +972,12 @@ func (r *Registry) setJobStatusLocked(job *Job, status string, now time.Time) {
 			key := workerKey(job.ClaimedWorkerID, job.ClaimedWorkerGroup)
 			if worker := r.workers[key]; worker != nil && worker.InFlight > 0 {
 				worker.InFlight--
+				if status == StatusFailed {
+					worker.FailuresTotal++
+				}
+				if status == StatusCanceled && job.Error != nil && job.Error.Code == "client_inactive" {
+					worker.AbandonedJobs++
+				}
 			}
 		}
 		if job.completionCancel != nil {
@@ -1157,6 +1167,8 @@ func (r *Registry) StateSnapshot() StateView {
 			Types:         append([]string(nil), w.Types...),
 			StreamCount:   w.StreamCount,
 			InFlight:      w.InFlight,
+			FailuresTotal: w.FailuresTotal,
+			AbandonedJobs: w.AbandonedJobs,
 			Active:        active,
 		}
 		if !w.LastClaimAt.IsZero() {
@@ -1285,7 +1297,7 @@ func (r *Registry) StateHTML() string {
       <thead><tr>
         <th scope="col">Worker</th><th scope="col">Status</th><th scope="col">Group</th>
         <th scope="col">Job types</th><th scope="col">Claim mode</th>
-        <th scope="col" class="numeric">In flight</th><th scope="col" class="numeric">Claim streams</th><th scope="col">Last seen</th>
+        <th scope="col" class="numeric">In flight</th><th scope="col" class="numeric" title="Failed and abandoned jobs">Errors</th><th scope="col" class="numeric">Claim streams</th><th scope="col">Last seen</th>
       </tr></thead>
       <tbody class="jobs-workers"></tbody>
     </table>
@@ -1372,6 +1384,10 @@ func (r *Registry) StateHTML() string {
         cell(row, worker.types?.join(', ') || '—', 'name');
         cell(row, worker.last_claim_mode || '—');
         cell(row, number.format(worker.inflight || 0), 'numeric');
+        const failed = worker.failures_total || 0;
+        const abandoned = worker.abandoned_jobs || 0;
+        cell(row, number.format(failed + abandoned), 'numeric').title =
+          number.format(failed) + ' failed, ' + number.format(abandoned) + ' abandoned';
         cell(row, number.format(worker.stream_count || 0), 'numeric');
         cell(row, worker.last_seen_at ? new Date(worker.last_seen_at).toLocaleString() : '—');
         rows.append(row);

@@ -790,3 +790,33 @@ func TestWorkerInflightTracksAssignedJobsUntilTerminal(t *testing.T) {
 		t.Fatalf("expected zero in-flight jobs after completion: %+v", state.Workers)
 	}
 }
+
+func TestWorkerErrorsDistinguishAbandonmentFromCancellation(t *testing.T) {
+	reg := NewRegistry(transfer.NewRegistry(0), 0, 0)
+	for _, outcome := range []struct {
+		status string
+		reason string
+	}{
+		{StatusFailed, "processing_failed"},
+		{StatusCanceled, "client_inactive"},
+		{StatusCanceled, "client_canceled"},
+	} {
+		reg.mu.Lock()
+		reg.enqueueJobLocked(context.Background(), CreateJobRequest{Type: "ocr.extract"})
+		reg.mu.Unlock()
+		job, _ := reg.claimNext(nil, "worker-a", "")
+		if job == nil {
+			t.Fatal("expected a claim")
+		}
+		reg.mu.Lock()
+		stored := reg.jobs[job.ID]
+		stored.Error = &JobError{Code: outcome.reason}
+		reg.setJobStatusLocked(stored, outcome.status, time.Now())
+		reg.mu.Unlock()
+	}
+	state := reg.StateSnapshot()
+	if len(state.Workers) != 1 || state.Workers[0].InFlight != 0 ||
+		state.Workers[0].FailuresTotal != 1 || state.Workers[0].AbandonedJobs != 1 {
+		t.Fatalf("unexpected worker outcomes: %+v", state.Workers)
+	}
+}
