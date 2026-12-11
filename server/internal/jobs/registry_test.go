@@ -758,3 +758,71 @@ func TestStateSnapshotAggregatesJobTypes(t *testing.T) {
 		t.Fatalf("unexpected job type summaries: %+v", got)
 	}
 }
+
+func TestWorkerInflightTracksAssignedJobsUntilTerminal(t *testing.T) {
+	reg := NewRegistry(transfer.NewRegistry(0), 0, 0)
+	reg.mu.Lock()
+	reg.enqueueJobLocked(context.Background(), CreateJobRequest{Type: "ocr.extract"})
+	reg.enqueueJobLocked(context.Background(), CreateJobRequest{Type: "ocr.extract"})
+	reg.mu.Unlock()
+
+	job, _ := reg.claimNext([]string{"ocr.extract"}, "worker-a", "group")
+	if job == nil {
+		t.Fatal("expected the worker to claim a job")
+	}
+	reg.mu.Lock()
+	worker := reg.workers[workerKey("worker-a", "group")]
+	worker.LastSeenAt = time.Now().Add(-2 * workerRetention)
+	reg.setJobStatusLocked(reg.jobs[job.ID], StatusAwaitingResult, time.Now())
+	reg.mu.Unlock()
+
+	state := reg.StateSnapshot()
+	if len(state.Workers) != 1 || !state.Workers[0].Active || state.Workers[0].InFlight != 1 || state.Summary.QueuedJobs != 1 {
+		t.Fatalf("unexpected in-flight state: %+v", state)
+	}
+
+	reg.mu.Lock()
+	reg.setJobStatusLocked(reg.jobs[job.ID], StatusFailed, time.Now())
+	reg.mu.Unlock()
+	state = reg.StateSnapshot()
+	if len(state.Workers) != 1 || state.Workers[0].InFlight != 0 ||
+		state.Workers[0].FailuresTotal != 1 || state.Workers[0].Active {
+		t.Fatalf("expected the stale worker's failure count to be retained: %+v", state.Workers)
+	}
+	reg.mu.Lock()
+	worker.lastTerminalAt = time.Now().Add(-2 * workerRetention)
+	reg.mu.Unlock()
+	if state := reg.StateSnapshot(); len(state.Workers) != 0 {
+		t.Fatalf("expected the worker to expire after retention: %+v", state.Workers)
+	}
+}
+
+func TestWorkerErrorsDistinguishAbandonmentFromCancellation(t *testing.T) {
+	reg := NewRegistry(transfer.NewRegistry(0), 0, 0)
+	for _, outcome := range []struct {
+		status string
+		reason string
+	}{
+		{StatusFailed, "processing_failed"},
+		{StatusCanceled, "client_inactive"},
+		{StatusCanceled, "client_canceled"},
+	} {
+		reg.mu.Lock()
+		reg.enqueueJobLocked(context.Background(), CreateJobRequest{Type: "ocr.extract"})
+		reg.mu.Unlock()
+		job, _ := reg.claimNext(nil, "worker-a", "")
+		if job == nil {
+			t.Fatal("expected a claim")
+		}
+		reg.mu.Lock()
+		stored := reg.jobs[job.ID]
+		stored.Error = &JobError{Code: outcome.reason}
+		reg.setJobStatusLocked(stored, outcome.status, time.Now())
+		reg.mu.Unlock()
+	}
+	state := reg.StateSnapshot()
+	if len(state.Workers) != 1 || state.Workers[0].InFlight != 0 ||
+		state.Workers[0].FailuresTotal != 1 || state.Workers[0].AbandonedJobs != 1 {
+		t.Fatalf("unexpected worker outcomes: %+v", state.Workers)
+	}
+}

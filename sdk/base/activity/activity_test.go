@@ -80,3 +80,16 @@ func TestFinishedHistoryBounds(t *testing.T) {
 		t.Fatalf("finished records = %d", got)
 	}
 }
+
+func TestMaskClientIP(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"192.0.2.24", "192.0.2.xxx"},
+		{"::ffff:192.0.2.24", "192.0.2.xxx"},
+		{"2001:db8:1234:abcd::7", "2001:db8:1234::/48"},
+		{"invalid", ""},
+	} {
+		if got := MaskClientIP(tc.input); got != tc.want {
+			t.Errorf("MaskClientIP(%q) = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}

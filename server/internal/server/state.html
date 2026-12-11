@@ -59,6 +59,8 @@ button, select { cursor: pointer; }
   display: flex; align-items: center; flex-wrap: wrap; gap: .65rem 1rem;
 }
 .page-head, .panel-head { justify-content: space-between; }
+.viewer { display: flex; flex-direction: column; align-items: flex-end; max-width: min(28rem, 100%); text-align: right; overflow-wrap: anywhere; }
+.viewer > * { max-width: 100%; }
 h1, h2, p { margin: 0; }
 h1 { font-size: clamp(1.65rem, 3vw, 2.15rem); letter-spacing: -.035em; }
 h2 { font-size: 1.1rem; }
@@ -327,6 +329,7 @@ button:disabled { opacity: .55; cursor: default; }
         <span id="last-updated">Awaiting data</span>
         <button id="access-token" type="button" hidden>Access token</button>
       </div>
+      <!-- current-viewer -->
     </div>
   </header>
   <nav id="views" class="tabs" aria-label="State views"><a href="#workers" aria-current="page">Workers</a><a href="#activity">Client activity</a></nav>
@@ -367,7 +370,7 @@ button:disabled { opacity: .55; cursor: default; }
           <h3><a></a></h3>
           <div class="table-scroll" tabindex="0" role="region">
             <table class="overview-table">
-              <thead><tr><th scope="col">Worker</th><th scope="col">Status</th><th class="numeric" scope="col">Load</th><th class="numeric" scope="col">CPU</th><th class="numeric" scope="col">GPU</th><th class="numeric" scope="col">RAM</th><th scope="col">Last seen</th></tr></thead>
+              <thead><tr><th scope="col">Worker</th><th scope="col">Status</th><th class="numeric" scope="col" data-worker-load>Load</th><th class="numeric" scope="col" data-job-errors>Errors</th><th class="numeric" scope="col" data-worker-telemetry>CPU</th><th class="numeric" scope="col" data-worker-telemetry>GPU</th><th class="numeric" scope="col" data-worker-telemetry>RAM</th><th scope="col" data-worker-last-seen>Last seen</th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
@@ -378,13 +381,13 @@ button:disabled { opacity: .55; cursor: default; }
   </section>
 
   <div id="details"></div>
-  <section id="activity" aria-labelledby="activity-title" hidden>
+  <section id="activity" data-operator-token="false" aria-labelledby="activity-title" hidden>
     <section class="panel" aria-labelledby="activity-title">
       <div class="panel-head">
         <h2 id="activity-title">Request log</h2>
         <div class="connection">
           <span id="activity-status" role="status">Loading activity…</span>
-          <button id="activity-token" type="button" hidden>Operator token</button>
+          <button id="activity-token" type="button" hidden>Show client details</button>
         </div>
       </div>
       <div class="table-scroll activity-scroll" tabindex="0" role="region" aria-labelledby="activity-title">
@@ -395,7 +398,7 @@ button:disabled { opacity: .55; cursor: default; }
             <th scope="col" class="numeric queue-column">Queue wait</th><th scope="col" class="numeric">Processing time</th>
             <th scope="col" class="numeric generation-column">Tokens</th>
             <th scope="col" class="numeric generation-column" title="Output tokens per second over broker processing time">Output tok/s</th>
-            <th scope="col">Worker</th><th scope="col">Client</th>
+            <th scope="col">Worker</th><th scope="col" id="activity-client-column">Client network</th>
           </tr></thead>
           <tbody id="activity-rows"></tbody>
         </table>
@@ -523,12 +526,15 @@ function normalizedWorker(service, worker) {
   let tone = 'warn';
   let attention = false;
   if (service === 'jobs') {
-    status = worker.active ? 'Active' : 'Recent';
+    status = worker.inflight > 0 ? 'Working' : worker.active ? 'Idle' : 'Recent';
     tone = worker.active ? 'live' : '';
   } else if (worker.last_error || status === 'gone' || status === 'not_ready' || status === 'draining') {
     status = worker.last_error ? 'Error' : {gone: 'Offline', not_ready: 'Not ready', draining: 'Draining'}[status];
     tone = status === 'Draining' ? 'warn' : 'error';
     attention = true;
+  } else if (service === 'mcp') {
+    status = worker.inflight > 0 ? 'Working' : 'Idle';
+    tone = 'live';
   } else if (status === 'working' || worker.inflight > 0) {
     status = 'Working';
     tone = 'live';
@@ -554,7 +560,7 @@ function renderWorkers(plugins, ids) {
   });
   const score = ({worker}) => {
     if (sort === 'busyness') return (worker.inflight || 0) / (worker.max_concurrency || 1);
-    if (sort === 'errors') return worker.failures_total || 0;
+    if (sort === 'errors') return (worker.failures_total || 0) + (worker.abandoned_jobs || 0);
     if (sort === 'completed') return worker.processed_total || 0;
     if (sort === 'oldest' || sort === 'youngest') {
       return (sort === 'oldest' ? -1 : 1) * (Date.parse(worker.connected_at) || 0);
@@ -576,13 +582,24 @@ function renderWorkers(plugins, ids) {
     if (worker.last_error) statusLabel.title = worker.last_error;
     cell(row, '').append(statusLabel);
     const used = formatCount(worker.inflight);
-    const limit = worker.max_concurrency;
+    const showTelemetry = service !== 'jobs' && service !== 'mcp';
+    const limit = showTelemetry ? worker.max_concurrency : undefined;
     cell(row, Number.isFinite(limit) ? used + ' / ' + limit : used, 'numeric');
-    cell(row, percentage(worker.host_cpu_percent), 'numeric');
-    cell(row, percentage(worker.host_gpu_percent), 'numeric');
-    cell(row, percentage(worker.host_ram_used_percent), 'numeric');
-    const lastSeen = cell(row, relativeTime(seen));
-    if (seen) lastSeen.title = new Date(seen).toLocaleString();
+    if (service === 'jobs') {
+      const failed = worker.failures_total || 0;
+      const abandoned = worker.abandoned_jobs || 0;
+      const errors = cell(row, formatCount(failed + abandoned), 'numeric');
+      errors.title = formatCount(failed) + ' failed, ' + formatCount(abandoned) + ' abandoned';
+    }
+    if (showTelemetry) {
+      cell(row, percentage(worker.host_cpu_percent), 'numeric');
+      cell(row, percentage(worker.host_gpu_percent), 'numeric');
+      cell(row, percentage(worker.host_ram_used_percent), 'numeric');
+    }
+    if (service !== 'mcp') {
+      const lastSeen = cell(row, relativeTime(seen));
+      if (seen) lastSeen.title = new Date(seen).toLocaleString();
+    }
     if (!rowsByService.has(service)) rowsByService.set(service, document.createDocumentFragment());
     rowsByService.get(service).append(row);
   }
@@ -605,6 +622,12 @@ function renderWorkers(plugins, ids) {
       link.textContent = nameOf(id);
       link.href = '#' + encodeURIComponent(id);
       group.querySelector('.table-scroll').setAttribute('aria-labelledby', heading.id);
+      if (id === 'jobs' || id === 'mcp') {
+        group.querySelector('[data-worker-load]').textContent = 'In flight';
+        for (const column of group.querySelectorAll('[data-worker-telemetry]')) column.remove();
+      }
+      if (id !== 'jobs') group.querySelector('[data-job-errors]').remove();
+      if (id === 'mcp') group.querySelector('[data-worker-last-seen]').remove();
       workerGroups.set(id, group);
     }
     group.querySelector('tbody').replaceChildren(rows);
@@ -843,15 +866,23 @@ async function loadActivity() {
   stopActivity();
   const controller = new AbortController();
   activityController = controller;
+  const panel = byId('activity');
   const headers = operatorToken ? {Authorization: 'Bearer ' + operatorToken} : authHeaders();
   const status = byId('activity-status');
   try {
     const query = new URLSearchParams({finished_offset: activityOffset});
     if (activityView !== 'activity') query.set('service', activityView);
     const response = await fetch('/api/state/activity?' + query, {headers, signal: controller.signal});
+    const includesIdentity = response.headers.get('X-NFRX-Activity-Identity') === 'included';
+    if (operatorToken && (response.status === 401 || response.status === 403 || (response.ok && !includesIdentity))) {
+      operatorToken = '';
+      loadActivity();
+      return;
+    }
+    byId('activity-client-column').textContent = includesIdentity ? 'Client' : 'Client network';
     if (response.status === 401 || response.status === 403 || response.status === 404) {
-      status.textContent = response.status === 404 ? 'Client activity is disabled on this broker.' : 'Operator access required.';
-      byId('activity-token').hidden = response.status === 404;
+      status.textContent = response.status === 404 ? 'Request Log unavailable.' : 'Dashboard access required.';
+      byId('activity-token').hidden = true;
       byId('activity-rows').replaceChildren();
       byId('activity-note').hidden = true;
       byId('activity-pagination').hidden = true;
@@ -867,7 +898,7 @@ async function loadActivity() {
       return;
     }
     status.textContent = 'Live';
-    byId('activity-token').hidden = true;
+    byId('activity-token').hidden = includesIdentity || panel.dataset.operatorToken !== 'true';
     renderActivity(data);
   } catch {
     if (controller.signal.aborted) return;

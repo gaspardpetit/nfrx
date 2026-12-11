@@ -18,7 +18,7 @@ Endpoints are grouped by functional area.
 | `GET /state` | – | HTML status dashboard (requests an API token when needed). | API key |
 | `GET /api/state` | – | Server state snapshot (JSON envelope). | API key |
 | `GET /api/state/stream` | – | Server state stream (SSE of JSON envelope). | API key |
-| `GET /api/state/activity` | optional `finished_offset` | Current and recent generation requests and Jobs. Up to 100 per group per response. | Activity operator key or trusted proxy role |
+| `GET /api/state/activity` | optional `finished_offset` | Current and recent generation requests and Jobs. Up to 100 per group per response. | State API access for request rows. Operator key or trusted proxy role for full client identity |
 | `GET /api/state/view/{id}.html` | Path `{id}` | Returns plugin-provided HTML fragment for state view. | API key |
 
 JSON envelope shape:
@@ -35,11 +35,25 @@ JSON envelope shape:
 
 - Each plugin contributes its own state under its ID. The server does not enforce a schema for plugin state.
 - The dashboard opens on Workers, with service totals and a searchable worker table. Service tabs load `/api/state/view/{id}.html` on demand. Broker diagnostics are expandable. The raw envelope remains available from `/api/state`.
-- Client activity is opt-in through `ACTIVITY_API_KEY` or `ACTIVITY_HTTP_ROLES`. Use a distinct operator key. Operator roles and the overwritten `X-User-Id` and `X-Real-IP` headers are accepted only from peers in `ACTIVITY_TRUSTED_PROXIES`. With nginx on the same host and forwarding over IPv4 loopback, set `ACTIVITY_TRUSTED_PROXIES=127.0.0.1`.
+- The dashboard header shows the current viewer's name and roles when a peer
+  in `ACTIVITY_TRUSTED_PROXIES` supplies `X-User-Name` and `X-User-Roles`.
+  Configure the proxy to overwrite both headers with the authenticated session's
+  values. Viewer identity is rendered in the uncached page.
+- Request Log rows follow the `/api/state` access policy by default. They
+  include request timing, routing, status, and a masked client network. If nginx supplies the access
+  policy, keep the broker port private to the proxy.
+- The broker only captures caller IDs and full IP addresses when
+  `ACTIVITY_API_KEY` or `ACTIVITY_HTTP_ROLES` is configured. Only viewers
+  authorized by a distinct operator key or a matching role from
+  `ACTIVITY_TRUSTED_PROXIES` receive those fields. Other dashboard viewers
+  receive those same rows with user IDs omitted and client IPs reduced to
+  IPv4 /24 (for example `192.0.2.xxx`) or IPv6 /48. When nginx
+  forwards over IPv4 loopback, set `ACTIVITY_TRUSTED_PROXIES=127.0.0.1` for
+  trusted operator roles and forwarded client identity headers.
 - Activity is kept locally in memory. The broker tracks up to 10,000 ongoing records and retains up to 10,000 finished records for at most 24 hours. It records status transitions for Chat Completions, Responses, and Jobs, and excludes payloads, response content, credentials, and cache keys. One scrolling table lists ongoing requests first, newest received first, followed by finished requests ordered by most recent finish. A broker restart clears the feed.
 
 Notes:
-- The jobs state includes current queue/running/transfer counts, recent worker claim activity, oldest queued/inflight job age, and since-boot aggregates such as completed/failed/canceled counts and average queue/service/end-to-end timing. Queue-wait averages include jobs that were canceled before claim so queued backlog is not underreported.
+- The jobs state includes current queue/running/transfer counts, recent worker claim activity, per-worker `inflight` counts for claimed jobs through completion (including transfers), per-worker failure and client-inactivity abandonment counts for retained worker records, oldest queued/inflight job age, and since-boot aggregates such as completed/failed/canceled counts and average queue/service/end-to-end timing. Queue-wait averages include jobs that were canceled before claim so queued backlog is not underreported.
 - Worker state can include `host_gpu_percent` (0–100). On macOS, the worker proxy reports the highest device utilization across detected GPUs. An idle GPU reports zero. Unsupported hosts, older agents, and unavailable readings omit the field. This metric is for reporting.
 - The LLM plugin’s state includes server status (`ready`, `not_ready`, `draining`), workers, models, and aggregates. Other plugins (e.g., MCP) expose their own structures.
 

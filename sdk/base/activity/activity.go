@@ -109,7 +109,30 @@ func peerAddress(r *http.Request) netip.Addr {
 	return addr.Unmap()
 }
 
+// MaskClientIP keeps an IPv4 /24 or IPv6 /48 network prefix.
+func MaskClientIP(value string) string {
+	addr, err := netip.ParseAddr(value)
+	if err != nil || addr.Zone() != "" {
+		return ""
+	}
+	addr = addr.Unmap()
+	if addr.Is4() {
+		prefix := netip.PrefixFrom(addr, 24).Masked().Addr().String()
+		return strings.TrimSuffix(prefix, ".0") + ".xxx"
+	}
+	return netip.PrefixFrom(addr, 48).Masked().String()
+}
+
+// MiddlewareWithMaskedIP records the client network and leaves out the user ID.
+func (s *Store) MiddlewareWithMaskedIP(proxies Proxies) func(http.Handler) http.Handler {
+	return s.middleware(proxies, false)
+}
+
 func (s *Store) Middleware(proxies Proxies) func(http.Handler) http.Handler {
+	return s.middleware(proxies, true)
+}
+
+func (s *Store) middleware(proxies Proxies, captureIdentity bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			address := peerAddress(r)
@@ -120,15 +143,20 @@ func (s *Store) Middleware(proxies Proxies) func(http.Handler) http.Handler {
 						address = forwarded.Unmap()
 					}
 				}
-				if values := r.Header.Values("X-User-Id"); len(values) == 1 {
-					id := strings.TrimSpace(values[0])
-					if len(id) <= 256 && !strings.Contains(id, ",") && strings.IndexFunc(id, unicode.IsControl) < 0 {
-						data.userID = id
+				if captureIdentity {
+					if values := r.Header.Values("X-User-Id"); len(values) == 1 {
+						id := strings.TrimSpace(values[0])
+						if len(id) <= 256 && !strings.Contains(id, ",") && strings.IndexFunc(id, unicode.IsControl) < 0 {
+							data.userID = id
+						}
 					}
 				}
 			}
 			if address.IsValid() {
 				data.clientIP = address.String()
+				if !captureIdentity {
+					data.clientIP = MaskClientIP(data.clientIP)
+				}
 			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, data)))
 		})
