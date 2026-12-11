@@ -758,3 +758,35 @@ func TestStateSnapshotAggregatesJobTypes(t *testing.T) {
 		t.Fatalf("unexpected job type summaries: %+v", got)
 	}
 }
+
+func TestWorkerInflightTracksAssignedJobsUntilTerminal(t *testing.T) {
+	reg := NewRegistry(transfer.NewRegistry(0), 0, 0)
+	reg.mu.Lock()
+	reg.enqueueJobLocked(context.Background(), CreateJobRequest{Type: "ocr.extract"})
+	reg.enqueueJobLocked(context.Background(), CreateJobRequest{Type: "ocr.extract"})
+	reg.mu.Unlock()
+
+	job, _ := reg.claimNext([]string{"ocr.extract"}, "worker-a", "group")
+	if job == nil {
+		t.Fatal("expected the worker to claim a job")
+	}
+	reg.mu.Lock()
+	worker := reg.workers[workerKey("worker-a", "group")]
+	worker.LastSeenAt = time.Now().Add(-2 * workerRetention)
+	reg.setJobStatusLocked(reg.jobs[job.ID], StatusAwaitingResult, time.Now())
+	reg.mu.Unlock()
+
+	state := reg.StateSnapshot()
+	if len(state.Workers) != 1 || !state.Workers[0].Active || state.Workers[0].InFlight != 1 || state.Summary.QueuedJobs != 1 {
+		t.Fatalf("unexpected in-flight state: %+v", state)
+	}
+
+	reg.mu.Lock()
+	reg.setJobStatusLocked(reg.jobs[job.ID], StatusCompleted, time.Now())
+	worker.LastSeenAt = time.Now()
+	reg.mu.Unlock()
+	state = reg.StateSnapshot()
+	if len(state.Workers) != 1 || state.Workers[0].InFlight != 0 {
+		t.Fatalf("expected zero in-flight jobs after completion: %+v", state.Workers)
+	}
+}

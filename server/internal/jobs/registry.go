@@ -93,6 +93,7 @@ type WorkerActivity struct {
 	LastJobID     string
 	Types         []string
 	StreamCount   int
+	InFlight      int
 }
 
 type jobStats struct {
@@ -181,6 +182,7 @@ type WorkerActivityView struct {
 	LastJobID     string   `json:"last_job_id,omitempty"`
 	Types         []string `json:"types,omitempty"`
 	StreamCount   int      `json:"stream_count,omitempty"`
+	InFlight      int      `json:"inflight"`
 	Active        bool     `json:"active"`
 }
 
@@ -735,7 +737,12 @@ func (r *Registry) claimNext(types []string, workerID, workerGroup string) (*Job
 		r.queue = append(r.queue[:i], r.queue[i+1:]...)
 		job.ClaimedWorkerID = workerID
 		job.ClaimedWorkerGroup = workerGroup
-		r.setJobStatusLocked(job, StatusClaimed, time.Now())
+		now := time.Now()
+		if worker := r.ensureWorkerLocked(workerID, workerGroup); worker != nil {
+			worker.InFlight++
+			worker.LastSeenAt = now
+		}
+		r.setJobStatusLocked(job, StatusClaimed, now)
 		r.publishLocked(job.ID, Event{Type: "status", Data: r.viewLocked(job)})
 		claimed := *job
 		return &claimed, nil
@@ -957,6 +964,12 @@ func (r *Registry) setJobStatusLocked(job *Job, status string, now time.Time) {
 	}
 	terminal := !isTerminalStatus(prev) && isTerminalStatus(status)
 	if terminal {
+		if !completionType(job.Type) {
+			key := workerKey(job.ClaimedWorkerID, job.ClaimedWorkerGroup)
+			if worker := r.workers[key]; worker != nil && worker.InFlight > 0 {
+				worker.InFlight--
+			}
+		}
 		if job.completionCancel != nil {
 			job.completionCancel()
 			job.completionCancel = nil
@@ -1116,7 +1129,7 @@ func (r *Registry) StateSnapshot() StateView {
 		if w == nil {
 			continue
 		}
-		active := now.Sub(w.LastSeenAt) <= workerActiveWindow
+		active := w.InFlight > 0 || now.Sub(w.LastSeenAt) <= workerActiveWindow
 		if active {
 			state.Summary.ActiveWorkers++
 			if len(w.Types) == 0 {
@@ -1143,6 +1156,7 @@ func (r *Registry) StateSnapshot() StateView {
 			LastJobID:     w.LastJobID,
 			Types:         append([]string(nil), w.Types...),
 			StreamCount:   w.StreamCount,
+			InFlight:      w.InFlight,
 			Active:        active,
 		}
 		if !w.LastClaimAt.IsZero() {
@@ -1271,7 +1285,7 @@ func (r *Registry) StateHTML() string {
       <thead><tr>
         <th scope="col">Worker</th><th scope="col">Status</th><th scope="col">Group</th>
         <th scope="col">Job types</th><th scope="col">Claim mode</th>
-        <th scope="col" class="numeric">Claim streams</th><th scope="col">Last seen</th>
+        <th scope="col" class="numeric">In flight</th><th scope="col" class="numeric">Claim streams</th><th scope="col">Last seen</th>
       </tr></thead>
       <tbody class="jobs-workers"></tbody>
     </table>
@@ -1352,11 +1366,12 @@ func (r *Registry) StateHTML() string {
         const status = document.createElement('span');
         status.className = 'status';
         status.dataset.tone = worker.active ? 'live' : 'warn';
-        status.textContent = worker.active ? 'Active' : 'Recent';
+        status.textContent = worker.inflight > 0 ? 'Working' : worker.active ? 'Idle' : 'Recent';
         cell(row, '').append(status);
         cell(row, worker.worker_group || '—');
         cell(row, worker.types?.join(', ') || '—', 'name');
         cell(row, worker.last_claim_mode || '—');
+        cell(row, number.format(worker.inflight || 0), 'numeric');
         cell(row, number.format(worker.stream_count || 0), 'numeric');
         cell(row, worker.last_seen_at ? new Date(worker.last_seen_at).toLocaleString() : '—');
         rows.append(row);
@@ -1479,7 +1494,7 @@ func (r *Registry) pruneWorkersLocked(now time.Time) {
 			delete(r.workers, key)
 			continue
 		}
-		if w.StreamCount > 0 {
+		if w.StreamCount > 0 || w.InFlight > 0 {
 			continue
 		}
 		if !w.LastSeenAt.IsZero() && now.Sub(w.LastSeenAt) > workerRetention {
