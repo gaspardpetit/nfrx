@@ -28,7 +28,7 @@ The server optionally reads settings from a YAML config file. Defaults:
 | `ACTIVITY_STATE_ACCESS` | `activity_state_access` | enable client activity with the same authorization as `/api/state` and omit caller IDs and IP addresses | `false` | – |
 | `ACTIVITY_API_KEY` | `activity_api_key` | separate bearer key for client activity operators | unset | – |
 | `ACTIVITY_HTTP_ROLES` | `activity_http_roles` | comma-separated operator roles accepted from trusted proxies | unset | – |
-| `ACTIVITY_TRUSTED_PROXIES` | `activity_trusted_proxies` | comma-separated peer IPs or CIDRs allowed to supply activity identity and operator role headers | unset | – |
+| `ACTIVITY_TRUSTED_PROXIES` | `activity_trusted_proxies` | comma-separated peer IPs or CIDRs allowed to supply dashboard viewer identity, activity identity, and operator role headers | unset | – |
 | `REQUEST_TIMEOUT` | — | seconds without worker or MCP activity before timing out a request | `120` | `--request-timeout` |
 | `DRAIN_TIMEOUT` | — | time to wait for in-flight requests on shutdown | `5m` | `--drain-timeout` |
 | `JOBS_SSE_CLOSE_DELAY` | `jobs_sse_close_delay` | delay before closing job SSE after terminal status | `5s` | `--jobs-sse-close-delay` |

@@ -40,14 +40,13 @@ func New(cfg config.ServerConfig, stateReg *serverstate.Registry, plugins []plug
 	}
 
 	var requests *activity.Store
-	var proxies activity.Proxies
+	proxies := activityProxies(cfg.ActivityTrustedProxies)
 	switch {
 	case cfg.ActivityStateAccess:
 		requests = activity.NewStore()
 		r.Use(requests.MiddlewareWithoutIdentity)
 	case cfg.ActivityAPIKey != "" || len(cfg.ActivityHTTPRoles) > 0:
 		requests = activity.NewStore()
-		proxies = activityProxies(cfg.ActivityTrustedProxies)
 		r.Use(requests.Middleware(proxies))
 	}
 
@@ -171,7 +170,7 @@ func New(cfg config.ServerConfig, stateReg *serverstate.Registry, plugins []plug
 		})
 	})
 
-	r.Get("/state", StatePageHandler(cfg.ActivityStateAccess))
+	r.Get("/state", StatePageHandler(cfg.ActivityStateAccess, proxies))
 
 	if cfg.MetricsAddr == fmt.Sprintf(":%d", cfg.Port) {
 		r.Handle("/metrics", promhttp.HandlerFor(preg, promhttp.HandlerOpts{}))

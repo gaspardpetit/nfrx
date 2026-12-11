@@ -60,6 +60,8 @@ button, select { cursor: pointer; }
   display: flex; align-items: center; flex-wrap: wrap; gap: .65rem 1rem;
 }
 .page-head, .panel-head { justify-content: space-between; }
+.viewer { display: flex; flex-direction: column; align-items: flex-end; max-width: min(28rem, 100%); text-align: right; overflow-wrap: anywhere; }
+.viewer > * { max-width: 100%; }
 h1, h2, p { margin: 0; }
 h1 { font-size: clamp(1.65rem, 3vw, 2.15rem); letter-spacing: -.035em; }
 h2 { font-size: 1.1rem; }
@@ -328,6 +330,7 @@ button:disabled { opacity: .55; cursor: default; }
         <span id="last-updated">Awaiting data</span>
         <button id="access-token" type="button" hidden>Access token</button>
       </div>
+      <!-- current-viewer -->
     </div>
   </header>
   <nav id="views" class="tabs" aria-label="State views"><a href="#workers" aria-current="page">Workers</a><a href="#activity">Client activity</a></nav>

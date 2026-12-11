@@ -35,6 +35,10 @@ JSON envelope shape:
 
 - Each plugin contributes its own state under its ID. The server does not enforce a schema for plugin state.
 - The dashboard opens on Workers, with service totals and a searchable worker table. Service tabs load `/api/state/view/{id}.html` on demand. Broker diagnostics are expandable. The raw envelope remains available from `/api/state`.
+- The dashboard header shows the current viewer's name and roles when a peer
+  in `ACTIVITY_TRUSTED_PROXIES` supplies `X-User-Name` and `X-User-Roles`.
+  Configure the proxy to overwrite both headers with the authenticated session's
+  values. Viewer identity is rendered in the uncached page.
 - Set `ACTIVITY_STATE_ACCESS=true` to enable a redacted feed under the same
   access policy as `/api/state`. The broker leaves caller IDs and IP addresses
   out of the activity store and API, and the dashboard hides the Client column.
