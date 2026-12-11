@@ -84,18 +84,19 @@ type JobError struct {
 }
 
 type WorkerActivity struct {
-	Key           string
-	WorkerID      string
-	WorkerGroup   string
-	LastSeenAt    time.Time
-	LastClaimAt   time.Time
-	LastClaimMode string
-	LastJobID     string
-	Types         []string
-	StreamCount   int
-	InFlight      int
-	FailuresTotal uint64
-	AbandonedJobs uint64
+	Key            string
+	WorkerID       string
+	WorkerGroup    string
+	LastSeenAt     time.Time
+	LastClaimAt    time.Time
+	lastTerminalAt time.Time
+	LastClaimMode  string
+	LastJobID      string
+	Types          []string
+	StreamCount    int
+	InFlight       int
+	FailuresTotal  uint64
+	AbandonedJobs  uint64
 }
 
 type jobStats struct {
@@ -707,7 +708,14 @@ func (r *Registry) HandleStatusUpdate(w http.ResponseWriter, req *http.Request) 
 	if body.Error != nil {
 		job.Error = body.Error
 	}
-	r.setJobStatusLocked(job, state, time.Now())
+	now := time.Now()
+	if !completionType(job.Type) {
+		key := workerKey(job.ClaimedWorkerID, job.ClaimedWorkerGroup)
+		if worker := r.workers[key]; worker != nil {
+			worker.LastSeenAt = now
+		}
+	}
+	r.setJobStatusLocked(job, state, now)
 	if body.Progress != nil {
 		job.Progress = body.Progress
 	}
@@ -972,6 +980,7 @@ func (r *Registry) setJobStatusLocked(job *Job, status string, now time.Time) {
 			key := workerKey(job.ClaimedWorkerID, job.ClaimedWorkerGroup)
 			if worker := r.workers[key]; worker != nil && worker.InFlight > 0 {
 				worker.InFlight--
+				worker.lastTerminalAt = now
 				if status == StatusFailed {
 					worker.FailuresTotal++
 				}
@@ -1513,7 +1522,8 @@ func (r *Registry) pruneWorkersLocked(now time.Time) {
 		if w.StreamCount > 0 || w.InFlight > 0 {
 			continue
 		}
-		if !w.LastSeenAt.IsZero() && now.Sub(w.LastSeenAt) > workerRetention {
+		if !w.LastSeenAt.IsZero() && now.Sub(w.LastSeenAt) > workerRetention &&
+			now.Sub(w.lastTerminalAt) > workerRetention {
 			delete(r.workers, key)
 		}
 	}

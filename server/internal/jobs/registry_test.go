@@ -782,12 +782,18 @@ func TestWorkerInflightTracksAssignedJobsUntilTerminal(t *testing.T) {
 	}
 
 	reg.mu.Lock()
-	reg.setJobStatusLocked(reg.jobs[job.ID], StatusCompleted, time.Now())
-	worker.LastSeenAt = time.Now()
+	reg.setJobStatusLocked(reg.jobs[job.ID], StatusFailed, time.Now())
 	reg.mu.Unlock()
 	state = reg.StateSnapshot()
-	if len(state.Workers) != 1 || state.Workers[0].InFlight != 0 {
-		t.Fatalf("expected zero in-flight jobs after completion: %+v", state.Workers)
+	if len(state.Workers) != 1 || state.Workers[0].InFlight != 0 ||
+		state.Workers[0].FailuresTotal != 1 || state.Workers[0].Active {
+		t.Fatalf("expected the stale worker's failure count to be retained: %+v", state.Workers)
+	}
+	reg.mu.Lock()
+	worker.lastTerminalAt = time.Now().Add(-2 * workerRetention)
+	reg.mu.Unlock()
+	if state := reg.StateSnapshot(); len(state.Workers) != 0 {
+		t.Fatalf("expected the worker to expire after retention: %+v", state.Workers)
 	}
 }
 
