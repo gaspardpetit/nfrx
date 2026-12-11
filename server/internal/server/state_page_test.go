@@ -22,8 +22,8 @@ func TestStatePageViewerUsesTrustedProxyHeaders(t *testing.T) {
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/state", nil)
 		req.RemoteAddr = tc.peer
-		req.Header.Set("X-User-Name", "<viewer>")
-		req.Header.Set("X-User-Roles", "api:role:admin@l3ia-nfrx")
+		req.Header.Set("X-User-Name", "Petit%2C%20Gaspard%20%3Cviewer%3E")
+		req.Header.Set("X-User-Roles", "api,client")
 		req.Header.Set("X-User-Email", "viewer@example.com")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -34,8 +34,8 @@ func TestStatePageViewerUsesTrustedProxyHeaders(t *testing.T) {
 		if strings.Contains(page, "<viewer>") || strings.Contains(page, "viewer@example.com") {
 			t.Fatal("unexpected raw identity in page")
 		}
-		if strings.Contains(page, "&lt;viewer&gt;") != tc.visible ||
-			strings.Contains(page, "api:role:admin@l3ia-nfrx") != tc.visible {
+		if strings.Contains(page, "Petit, Gaspard &lt;viewer&gt;") != tc.visible ||
+			strings.Contains(page, "Roles: api,client") != tc.visible {
 			t.Fatalf("incorrect identity visibility for %s", tc.peer)
 		}
 	}

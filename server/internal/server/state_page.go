@@ -4,7 +4,10 @@ import (
 	_ "embed"
 	"html"
 	"net/http"
+	"net/url"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gaspardpetit/nfrx/sdk/base/activity"
 )
@@ -23,6 +26,9 @@ func StatePageHandler(operatorTokenAvailable bool, proxies activity.Proxies) htt
 		w.Header().Set("Cache-Control", "no-store")
 		if proxies.Trusts(r) {
 			name := viewerHeader(r.Header, "X-User-Name", 256)
+			if decoded, err := url.PathUnescape(name); err == nil && utf8.ValidString(decoded) && strings.IndexFunc(decoded, unicode.IsControl) < 0 {
+				name = strings.TrimSpace(decoded)
+			}
 			roles := viewerHeader(r.Header, "X-User-Roles", 2048)
 			if name != "" || roles != "" {
 				viewer := `<div class="viewer" aria-label="Current user">`
