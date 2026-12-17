@@ -62,6 +62,7 @@ The worker optionally reads settings from a YAML config file. Defaults:
 | `COMPLETION_AGENT_VERSION` | `completion_agent_version` | backend completion agent version to advertise to the server; overrides backend-probe discovery from `/props` or `/api/version` when set | unset | `--completion-agent-version` |
 | `API_STYLE` | `api_style` | backend API style for model discovery (`openai` or `ollama`) | `openai` | `--api-style` |
 | `MAX_CONCURRENCY` | `max_concurrency` | maximum number of jobs processed concurrently | `2` | `--max-concurrency` |
+| `NORMALIZE_EMBEDDING_NFC` | `normalize_embedding_nfc` | normalize embedding text to Unicode NFC before forwarding it to the backend | `true` | `--normalize-embedding-nfc=false` to disable |
 | `EMBEDDING_BATCH_SIZE` | `embedding_batch_size` | ideal number of inputs per embeddings call | `0` | `--embedding-batch-size` |
 | `CLIENT_ID` | — | client identifier (random if unset) | unset | `--client-id` |
 | `STATUS_ADDR` | `status_addr` | local status HTTP listen address | unset (disabled) | `--status-addr` |

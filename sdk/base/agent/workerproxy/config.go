@@ -21,6 +21,8 @@ type Config struct {
 	// Upstream service
 	BaseURL string
 	APIKey  string
+	// TransformBody optionally rewrites an upstream request body.
+	TransformBody func(method, path string, body []byte) []byte
 
 	// Health probe
 	// ProbeFunc is responsible for returning readiness information, including

@@ -168,6 +168,9 @@ func main() {
 		ConfigFile:     cfg.ConfigFile,
 		AgentConfig:    agentCfg,
 	}
+	if cfg.NormalizeEmbeddingNFC {
+		gcfg.TransformBody = normalizeEmbeddingRequest
+	}
 	hostAgentConfig, heartbeatSampler, err := buildHostTelemetry()
 	if err != nil {
 		logx.Log.Warn().Err(err).Msg("host telemetry unavailable")
