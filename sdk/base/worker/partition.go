@@ -90,7 +90,7 @@ func HandlePartitionedJob(
 				}
 				return respBody, status, false, errMsg
 			}
-			if err := job.Append(respBody, start); err != nil {
+			if err := job.Append(respBody, start, n); err != nil {
 				return []byte(`{"error":"aggregate_failed"}`), http.StatusBadGateway, false, "aggregate_failed"
 			}
 			start += n
@@ -242,7 +242,7 @@ func HandlePartitionedJob(
 			}
 			return r.body, r.status, false, r.err
 		}
-		if err := job.Append(r.body, r.start); err != nil {
+		if err := job.Append(r.body, r.start, r.count); err != nil {
 			return []byte(`{"error":"aggregate_failed"}`), http.StatusBadGateway, false, "aggregate_failed"
 		}
 	}

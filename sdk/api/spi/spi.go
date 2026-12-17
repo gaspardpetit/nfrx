@@ -41,8 +41,8 @@ type PartitionJob interface {
 	// MakeChunk builds a request body for the subrange [start, start+count).
 	// It may return a smaller count if fewer elements remain.
 	MakeChunk(start, count int) (body []byte, actual int)
-	// Append merges a completed worker response for the subrange starting at start.
-	Append(resp []byte, start int) error
+	// Append merges a completed worker response for the subrange [start, start+count).
+	Append(resp []byte, start, count int) error
 	// Result returns the final assembled response body.
 	Result() []byte
 	// Path returns the HTTP path on the worker that handles this job (e.g., "/embeddings").
