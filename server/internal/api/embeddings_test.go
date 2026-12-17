@@ -144,7 +144,7 @@ func TestEmbeddingsParallelSplit(t *testing.T) {
 		}
 		parts := make([]string, len(v.Input))
 		for i := range v.Input {
-			parts[i] = fmt.Sprintf("{\"embedding\":[%d],\"index\":%d}", i, i)
+			parts[len(parts)-1-i] = fmt.Sprintf("{\"embedding\":[%d],\"index\":%d}", v.Input[i][0], i)
 		}
 		resp := fmt.Sprintf("{\"object\":\"list\",\"data\":[%s],\"model\":\"m\",\"usage\":{\"prompt_tokens\":%d,\"total_tokens\":%d}}", strings.Join(parts, ","), len(v.Input), len(v.Input))
 		ch := w1.jobs[req.RequestID]
@@ -167,7 +167,7 @@ func TestEmbeddingsParallelSplit(t *testing.T) {
 		}
 		parts := make([]string, len(v.Input))
 		for i := range v.Input {
-			parts[i] = fmt.Sprintf("{\"embedding\":[%d],\"index\":%d}", i, i)
+			parts[len(parts)-1-i] = fmt.Sprintf("{\"embedding\":[%d],\"index\":%d}", v.Input[i][0], i)
 		}
 		resp := fmt.Sprintf("{\"object\":\"list\",\"data\":[%s],\"model\":\"m\",\"usage\":{\"prompt_tokens\":%d,\"total_tokens\":%d}}", strings.Join(parts, ","), len(v.Input), len(v.Input))
 		ch := w2.jobs[req.RequestID]
@@ -193,6 +193,7 @@ func TestEmbeddingsParallelSplit(t *testing.T) {
 	var resp struct {
 		Data []struct {
 			Embedding []int `json:"embedding"`
+			Index     *int  `json:"index"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
@@ -200,5 +201,13 @@ func TestEmbeddingsParallelSplit(t *testing.T) {
 	}
 	if len(resp.Data) != 6 {
 		t.Fatalf("want 6 got %d", len(resp.Data))
+	}
+	for i, item := range resp.Data {
+		if item.Index == nil || *item.Index != i {
+			t.Fatalf("embedding %d has incorrect index: %s", i, rec.Body.String())
+		}
+		if len(item.Embedding) != 1 || item.Embedding[0] != int('a')+i {
+			t.Fatalf("embedding %d has incorrect vector: %v", i, item.Embedding)
+		}
 	}
 }
