@@ -82,6 +82,11 @@ These endpoints are present when the `llm` plugin is enabled.
 | `GET /api/llm/id/{id}/v1/models` | Path `{id}` | List models advertised by a specific connected worker. | API key |
 | `GET /api/llm/id/{id}/v1/models/{model}` | Path `{id}`, `{model}` | Get model details from a specific connected worker. | API key |
 
+The `nfrx-llm` worker normalizes embedding text inputs to Unicode NFC by default.
+Token ID arrays and generation requests pass through unchanged. Set
+`NORMALIZE_EMBEDDING_NFC=false` on the worker to preserve the text used by an
+existing index. Apply the same normalization policy to documents and queries.
+
 ### Service tiers
 
 Chat Completions and Responses share a generation queue. `service_tier` accepts

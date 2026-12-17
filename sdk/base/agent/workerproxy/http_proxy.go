@@ -38,7 +38,11 @@ func handleHTTPProxy(ctx context.Context, cfg Config, sendCh chan []byte, req ct
 			Bytes("body", req.Body).
 			Msg("proxy request")
 	}
-	httpReq, err := http.NewRequestWithContext(reqCtx, req.Method, url, bytes.NewReader(req.Body))
+	body := req.Body
+	if cfg.TransformBody != nil {
+		body = cfg.TransformBody(req.Method, req.Path, body)
+	}
+	httpReq, err := http.NewRequestWithContext(reqCtx, req.Method, url, bytes.NewReader(body))
 	if err != nil {
 		sendProxyError(reqCtx, req.RequestID, req.Method, url, sendCh, err)
 		return
