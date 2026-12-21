@@ -2,9 +2,11 @@ package openai
 
 import (
 	"encoding/json"
+	"fmt"
+	"time"
+
 	"github.com/gaspardpetit/nfrx/sdk/api/spi"
 	basemetrics "github.com/gaspardpetit/nfrx/sdk/base/metrics"
-	"time"
 )
 
 // embeddingUsage and embeddingResponse are defined in embeddings.go; reuse types.
@@ -47,10 +49,36 @@ func (j *embeddingPartitionJob) MakeChunk(start, count int) ([]byte, int) {
 	return body, end - start
 }
 
-func (j *embeddingPartitionJob) Append(resp []byte, start int) error {
+func (j *embeddingPartitionJob) Append(resp []byte, start, count int) error {
 	var r embeddingResponse
-	_ = json.Unmarshal(resp, &r)
-	copy(j.final[start:], r.Data)
+	if err := json.Unmarshal(resp, &r); err != nil {
+		return err
+	}
+	if len(r.Data) != count {
+		return fmt.Errorf("expected %d embeddings, got %d", count, len(r.Data))
+	}
+	chunk := make([]json.RawMessage, count)
+	for _, raw := range r.Data {
+		var item map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &item); err != nil {
+			return err
+		}
+		var index *int
+		if err := json.Unmarshal(item["index"], &index); err != nil || index == nil {
+			return fmt.Errorf("embedding item requires an integer index")
+		}
+		local := *index
+		if local < 0 || local >= count || chunk[local] != nil {
+			return fmt.Errorf("invalid or duplicate embedding index %d", local)
+		}
+		item["index"], _ = json.Marshal(start + local)
+		encoded, err := json.Marshal(item)
+		if err != nil {
+			return err
+		}
+		chunk[local] = encoded
+	}
+	copy(j.final[start:start+count], chunk)
 	j.usage.PromptTokens += r.Usage.PromptTokens
 	j.usage.TotalTokens += r.Usage.TotalTokens
 	if j.model == "" {
