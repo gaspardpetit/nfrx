@@ -24,6 +24,7 @@ type WorkerConfig struct {
 	APIStyle               string
 	MaxConcurrency         int
 	EmbeddingBatchSize     int
+	NormalizeEmbeddingNFC  bool `yaml:"normalize_embedding_nfc"`
 	ClientID               string
 	ClientName             string
 	StatusAddr             string
@@ -59,6 +60,10 @@ func (c *WorkerConfig) BindFlags() {
 	eb := commoncfg.GetEnv("EMBEDDING_BATCH_SIZE", "0")
 	if v, err := strconv.Atoi(eb); err == nil {
 		c.EmbeddingBatchSize = v
+	}
+	c.NormalizeEmbeddingNFC = true
+	if enabled, err := strconv.ParseBool(commoncfg.GetEnv("NORMALIZE_EMBEDDING_NFC", "true")); err == nil {
+		c.NormalizeEmbeddingNFC = enabled
 	}
 	c.ClientID = commoncfg.GetEnv("CLIENT_ID", "")
 	c.StatusAddr = commoncfg.GetEnv("STATUS_ADDR", "")
@@ -99,6 +104,7 @@ func (c *WorkerConfig) BindFlags() {
 	flag.StringVar(&c.CompletionAgentVersion, "completion-agent-version", c.CompletionAgentVersion, "backend completion agent version to advertise to the server (e.g. ollama 0.9.6)")
 	flag.StringVar(&c.APIStyle, "api-style", c.APIStyle, "backend API style for model discovery (openai or ollama)")
 	flag.IntVar(&c.MaxConcurrency, "max-concurrency", c.MaxConcurrency, "maximum number of jobs processed concurrently")
+	flag.BoolVar(&c.NormalizeEmbeddingNFC, "normalize-embedding-nfc", c.NormalizeEmbeddingNFC, "normalize embedding text inputs to Unicode NFC")
 	flag.IntVar(&c.EmbeddingBatchSize, "embedding-batch-size", c.EmbeddingBatchSize, "ideal embedding batch size for embeddings")
 	flag.StringVar(&c.ClientID, "client-id", c.ClientID, "client identifier; randomly generated if omitted")
 	flag.StringVar(&c.ClientName, "client-name", c.ClientName, "client display name shown in logs and status")
